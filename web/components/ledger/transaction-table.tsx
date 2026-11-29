@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { RotateCcw } from "lucide-react";
 
 import {
   Button,
@@ -10,11 +9,13 @@ import {
   CardHeader,
   Chip,
   EmptyState,
+  ErrorState,
   Skeleton,
   cx,
 } from "@/components/ui";
 import type { Transaction, TxPage } from "@/lib/api/types";
-import { SOURCE_LABEL, STATUS_META, categoryName } from "@/lib/dict";
+import { nameOf, useCategories } from "@/lib/categories";
+import { STATUS_META, SOURCE_LABEL } from "@/lib/dict";
 import { formatCents, formatTxTime } from "@/lib/format";
 
 export type LoadStatus = "loading" | "ready" | "error";
@@ -50,7 +51,7 @@ export function TransactionTable({
     : "转账与退款不计入支出";
 
   return (
-    <Card className="flex flex-col">
+    <Card className="flex min-w-0 flex-col">
       <CardHeader
         title="流水明细"
         hint={status === "ready" && page ? `共 ${page.total} 条 · ${excludedText}` : excludedText}
@@ -66,25 +67,19 @@ export function TransactionTable({
         <span className={W_TIME}>时间</span>
         <span className="flex-1">商户 / 名称</span>
         <span className={W_CAT}>分类</span>
-        <span className={W_SRC}>来源</span>
+        <span className={cx(W_SRC, "hidden lg:block")}>来源</span>
         <span className={cx(W_AMT, "text-right")}>金额</span>
-        <span className={cx(W_STAT, "text-right")}>状态</span>
+        <span className={cx(W_STAT, "hidden text-right lg:block")}>状态</span>
       </div>
 
       {status === "loading" ? <SkeletonRows /> : null}
 
       {status === "error" ? (
-        <div className="flex flex-col items-center gap-2 px-6 py-12 text-center">
-          <p className="text-xs font-semibold text-ink-2">列表加载失败</p>
-          <p className="max-w-[22rem] text-[10px] leading-relaxed text-ink-4">
-            {errorDetail ?? "请求超时或服务未就绪。"}
-            　可重试，或回头检查后端是否已启动（错误来自真实 HTTP 响应）。
-          </p>
-          <Button variant="ghost" onClick={onRetry}>
-            <RotateCcw size={11} />
-            重试
-          </Button>
-        </div>
+        <ErrorState
+          title="列表加载失败"
+          description={errorDetail}
+          onRetry={onRetry}
+        />
       ) : null}
 
       {status === "ready" && page && page.items.length === 0 ? (
@@ -139,7 +134,8 @@ export function TransactionTable({
 }
 
 function TransactionRow({ row }: { row: Transaction }) {
-  const category = categoryName(row.categoryId);
+  const categories = useCategories();
+  const category = nameOf(categories, row.categoryId);
   const status = STATUS_META[row.status];
   const income = row.direction === "INCOME";
   const transfer = row.direction === "TRANSFER";
@@ -166,7 +162,7 @@ function TransactionRow({ row }: { row: Transaction }) {
           {category ? <Chip>{category}</Chip> : <Chip tone="warn">未分类</Chip>}
         </span>
 
-        <span className={cx(W_SRC, "hidden text-[10px] text-ink-4 sm:block")}>
+        <span className={cx(W_SRC, "hidden text-[10px] text-ink-4 lg:block")}>
           {SOURCE_LABEL[row.source]}
         </span>
 
@@ -181,7 +177,7 @@ function TransactionRow({ row }: { row: Transaction }) {
           {transfer ? formatCents(row.amount) : `${income ? "+" : "-"}${formatCents(row.amount)}`}
         </span>
 
-        <span className={cx(W_STAT, "hidden justify-end sm:flex")}>
+        <span className={cx(W_STAT, "hidden justify-end lg:flex")}>
           {transfer ? <Chip tone="lilac">转账</Chip> : <Chip tone={status.tone}>{status.label}</Chip>}
         </span>
       </Link>
@@ -203,9 +199,9 @@ function SkeletonRows() {
             <Skeleton className="mt-1.5 h-2 w-1/4 sm:hidden" />
           </div>
           <Skeleton className={cx(W_CAT, "hidden h-2.5 sm:block")} />
-          <Skeleton className={cx(W_SRC, "hidden h-2.5 sm:block")} />
+          <Skeleton className={cx(W_SRC, "hidden h-2.5 lg:block")} />
           <Skeleton className={cx(W_AMT, "h-3")} />
-          <Skeleton className={cx(W_STAT, "hidden h-2.5 sm:block")} />
+          <Skeleton className={cx(W_STAT, "hidden h-2.5 lg:block")} />
         </li>
       ))}
     </ul>

@@ -14,10 +14,11 @@ const TONE_COLOR: Record<string, string> = {
   default: "var(--color-line)",
 };
 
-export function sliceColor(categoryId: string | null): string {
+export function sliceColor(categoryId: string | null, tone?: string | null): string {
   if (!categoryId) return "var(--color-ink-4)";
-  const tone = CATEGORIES.find((item) => item.id === categoryId)?.tone ?? "default";
-  return TONE_COLOR[tone];
+  const resolved =
+    tone ?? CATEGORIES.find((item) => item.id === categoryId)?.tone ?? "default";
+  return TONE_COLOR[resolved] ?? TONE_COLOR.default;
 }
 
 type TooltipProps = {
@@ -37,8 +38,16 @@ function SliceTooltip({ active, payload }: TooltipProps) {
   );
 }
 
-/** 分类支出分布：环形图，颜色复用全局语义色（分类色映射由 dict 决定） */
-export function CategoryDonut({ data, total }: { data: CategorySlice[]; total: number }) {
+/** 分类支出分布：环形图，颜色优先用接口返回的分类配色 */
+export function CategoryDonut({
+  data,
+  total,
+  tones,
+}: {
+  data: CategorySlice[];
+  total: number;
+  tones?: Record<string, string>;
+}) {
   return (
     <div className="relative h-[176px] w-full">
       <ResponsiveContainer width="100%" height="100%">
@@ -53,7 +62,10 @@ export function CategoryDonut({ data, total }: { data: CategorySlice[]; total: n
             stroke="none"
           >
             {data.map((slice) => (
-              <Cell key={slice.categoryId ?? "none"} fill={sliceColor(slice.categoryId)} />
+              <Cell
+                key={slice.categoryId ?? "none"}
+                fill={sliceColor(slice.categoryId, slice.categoryId ? tones?.[slice.categoryId] : null)}
+              />
             ))}
           </Pie>
           <Tooltip content={<SliceTooltip />} />

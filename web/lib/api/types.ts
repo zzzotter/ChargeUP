@@ -221,16 +221,6 @@ export type CsvPreview = {
   rows: ImportParsedRow[];
 };
 
-/** 确认入账时只提交 new 行 */
-export type ImportCommitRow = {
-  occurredAt: string;
-  merchant: string;
-  note?: string | null;
-  amount: number;
-  direction: TxDirection;
-  externalId: string;
-};
-
 export type ImportResult = {
   importId: string;
   fileName: string;
@@ -242,3 +232,21 @@ export type ImportResult = {
 };
 
 export type ImportRecord = ImportResult;
+
+/** 真实后端 POST /imports/csv 的返回（解析 + 入库一次完成） */
+export type ImportFailure = {
+  rowNumber: number;
+  reason: string;
+  raw?: string | null;
+};
+
+export type ImportReport = {
+  importId: string;
+  recognized: number;
+  skippedHeaderRows: number;
+  duplicated: number;
+  failed: number;
+  created: number;
+  failures: ImportFailure[];
+  durationMs: number;
+};

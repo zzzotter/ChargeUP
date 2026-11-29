@@ -6,7 +6,8 @@ import { useEffect, useState } from "react";
 import { Segmented } from "@/components/segmented";
 import { Button, Card } from "@/components/ui";
 import type { LedgerFilters, TxDirection, TxSource } from "@/lib/api/types";
-import { CATEGORIES, SOURCE_LABEL } from "@/lib/dict";
+import { useCategories } from "@/lib/categories";
+import { SOURCE_LABEL } from "@/lib/dict";
 
 type SourceFilter = TxSource | "ALL";
 
@@ -35,6 +36,7 @@ export function LedgerFilterBar({
   onReset: () => void;
 }) {
   const [keyword, setKeyword] = useState(value.keyword);
+  const categories = useCategories();
 
   // 重置时同步输入框
   useEffect(() => {
@@ -83,7 +85,7 @@ export function LedgerFilterBar({
           className="appearance-none rounded-sm border border-line bg-surface py-1.5 pl-2.5 pr-6 text-[10px] text-ink-2 outline-none"
         >
           <option value="ALL">全部分类</option>
-          {CATEGORIES.map((category) => (
+          {categories.map((category) => (
             <option key={category.id} value={category.id}>
               {category.name}
             </option>

@@ -14,6 +14,7 @@ import {
   CardHeader,
   Chip,
   EmptyState,
+  ErrorState,
   PageHeader,
   Skeleton,
   cx,
@@ -35,7 +36,8 @@ import type {
   Transaction,
   TrendPoint,
 } from "@/lib/api/types";
-import { CURRENT_MONTH, categoryName } from "@/lib/dict";
+import { CURRENT_MONTH } from "@/lib/dict";
+import { nameOf, useCategories } from "@/lib/categories";
 import { formatCents, formatTxTime } from "@/lib/format";
 
 type Status = "loading" | "ready" | "error";
@@ -49,6 +51,8 @@ export function DashboardView() {
   const [status, setStatus] = useState<Status>("loading");
   const [error, setError] = useState<string | null>(null);
   const [summary, setSummary] = useState<MonthSummary | null>(null);
+  const categories = useCategories();
+  const tones = Object.fromEntries(categories.map((item) => [item.id, item.tone]));
   const [trend, setTrend] = useState<TrendPoint[]>([]);
   const [slices, setSlices] = useState<CategorySlice[]>([]);
   const [recent, setRecent] = useState<Transaction[]>([]);
@@ -134,7 +138,7 @@ export function DashboardView() {
         title="仪表盘"
         subtitle={`${month} · 支出已剔除转账与退款 · 金额单位「分」`}
         action={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <label className="flex items-center gap-1.5 rounded-sm border border-line bg-surface px-2 py-1.5 text-[10px] text-ink-2">
               <CalendarDays size={11} className="text-ink-4" />
               <input
@@ -195,12 +199,12 @@ export function DashboardView() {
       ) : null}
 
       {status === "error" ? (
-        <Card className="flex flex-col items-center gap-2 px-6 py-12 text-center">
-          <p className="text-xs font-semibold text-ink-2">仪表盘加载失败</p>
-          <p className="text-[10px] text-ink-4">{error}</p>
-          <Button variant="ghost" onClick={() => setReloadKey((key) => key + 1)}>
-            重试
-          </Button>
+        <Card>
+          <ErrorState
+            title="仪表盘加载失败"
+            description={error}
+            onRetry={() => setReloadKey((key) => key + 1)}
+          />
         </Card>
       ) : null}
 
@@ -285,13 +289,18 @@ export function DashboardView() {
                 action={<Chip>{slices.length} 个分类</Chip>}
               />
               <div className="px-4 pb-4">
-                <CategoryDonut data={slices} total={summary.totalExpense} />
+                <CategoryDonut data={slices} total={summary.totalExpense} tones={tones} />
                 <ul className="mt-2 flex flex-col gap-1.5">
                   {slices.slice(0, 5).map((slice) => (
                     <li key={slice.categoryId ?? "none"} className="flex items-center gap-2 text-[10px]">
                       <span
                         className="h-1.5 w-1.5 shrink-0 rounded-full"
-                        style={{ background: sliceColor(slice.categoryId) }}
+                        style={{
+                          background: sliceColor(
+                            slice.categoryId,
+                            slice.categoryId ? tones[slice.categoryId] : null,
+                          ),
+                        }}
                       />
                       <span className="min-w-0 flex-1 truncate text-ink-2">{slice.name}</span>
                       <span className="nums text-ink-3">{formatCents(slice.amount)}</span>
@@ -342,7 +351,7 @@ export function DashboardView() {
                           {transfer ? (
                             <Chip tone="lilac">转账</Chip>
                           ) : (
-                            <Chip>{categoryName(tx.categoryId) ?? "未分类"}</Chip>
+                            <Chip>{nameOf(categories, tx.categoryId) ?? "未分类"}</Chip>
                           )}
                         </span>
                         <span

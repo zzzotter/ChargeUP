@@ -12,6 +12,7 @@ import {
   Chip,
   Divider,
   EmptyState,
+  ErrorState,
   PageHeader,
   Skeleton,
   cx,
@@ -155,13 +156,12 @@ export function InboxView() {
           ) : null}
 
           {status === "error" ? (
-            <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
-              <p className="text-xs font-semibold text-ink-2">收件箱加载失败</p>
-              <p className="text-[10px] text-ink-4">{error}</p>
-              <Button variant="ghost" onClick={() => void load()}>
-                重试
-              </Button>
-            </div>
+            <ErrorState
+              title="收件箱加载失败"
+              description={error}
+              onRetry={() => void load()}
+              compact
+            />
           ) : null}
 
           {status === "ready" && total === 0 ? (

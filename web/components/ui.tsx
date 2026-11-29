@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { RotateCcw, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 
 export function cx(...parts: Array<string | false | null | undefined>) {
@@ -22,7 +23,9 @@ export function PageHeader({
         <h1 className="text-[15px] font-bold tracking-tight">{title}</h1>
         {subtitle ? <p className="mt-1 text-[11px] text-ink-3">{subtitle}</p> : null}
       </div>
-      {action ? <div className="shrink-0">{action}</div> : null}
+      {action ? (
+        <div className="flex max-w-full flex-wrap items-center justify-end gap-2">{action}</div>
+      ) : null}
     </header>
   );
 }
@@ -189,6 +192,47 @@ export function EmptyState({
 
 export function Skeleton({ className }: { className?: string }) {
   return <span className={cx("skeleton block", className)} aria-hidden />;
+}
+
+/** 错误态：所有页面统一用它，避免各写一套 */
+export function ErrorState({
+  title = "加载失败",
+  description,
+  onRetry,
+  extra,
+  compact = false,
+}: {
+  title?: string;
+  description?: string | null;
+  onRetry?: () => void;
+  extra?: ReactNode;
+  compact?: boolean;
+}) {
+  return (
+    <div
+      className={cx(
+        "flex flex-col items-center justify-center gap-2 text-center",
+        compact ? "px-4 py-8" : "px-6 py-12",
+      )}
+    >
+      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-alert-50 text-alert-ink">
+        <TriangleAlert size={15} />
+      </span>
+      <p className="text-xs font-semibold text-ink-2">{title}</p>
+      <p className="max-w-[22rem] text-[10px] leading-relaxed text-ink-4">
+        {description ?? "请求没有成功。可重试一次，或检查后端是否已启动。"}
+      </p>
+      <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+        {onRetry ? (
+          <Button variant="ghost" onClick={onRetry}>
+            <RotateCcw size={11} />
+            重试
+          </Button>
+        ) : null}
+        {extra}
+      </div>
+    </div>
+  );
 }
 
 /* ---------------------------------------------------------------- 其他 */

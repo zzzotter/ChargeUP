@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import {
   ArrowLeft,
   Check,
@@ -13,26 +13,15 @@ import {
 } from "lucide-react";
 
 import { useInboxCount } from "@/components/inbox-count";
-import {
-  Button,
-  ButtonLink,
-  Card,
-  CardHeader,
-  Chip,
-  Skeleton,
-  cx,
-} from "@/components/ui";
-import { ApiError, commitCsvImport, previewCsv } from "@/lib/api/client";
-import type { CsvPreview, ImportResult } from "@/lib/api/types";
-import { SOURCE_LABEL } from "@/lib/dict";
-import { formatCents } from "@/lib/format";
+import { Button, ButtonLink, Card, CardHeader, Chip, Skeleton, cx } from "@/components/ui";
+import { ApiError, importCsv } from "@/lib/api/client";
+import type { ImportReport } from "@/lib/api/types";
 
-type Step = "pick" | "preview" | "done";
-type Busy = null | "parsing" | "committing";
-type RowFilter = "all" | "new" | "duplicate" | "failed";
+type Step = "pick" | "done";
+type Busy = null | "uploading";
 
 const MAX_SIZE = 10 * 1024 * 1024;
-const STEPS = ["选择文件", "解析预览", "确认入账"] as const;
+const STEPS = ["选择文件", "导入结果"] as const;
 
 const SAMPLES = [
   { name: "alipay-2026-11.csv", label: "支付宝样例", hint: "GBK · 24 行表头" },
@@ -45,12 +34,6 @@ function csvCell(value: string | number): string {
   return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-function statusChip(status: "new" | "duplicate" | "failed") {
-  if (status === "new") return <Chip tone="mint">新建</Chip>;
-  if (status === "duplicate") return <Chip>跳过·重复</Chip>;
-  return <Chip tone="alert">解析失败</Chip>;
-}
-
 export function CsvImportView() {
   const { refresh: refreshInbox } = useInboxCount();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -58,133 +41,79 @@ export function CsvImportView() {
   const [step, setStep] = useState<Step>("pick");
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<string | null>(null);
-  const [preview, setPreview] = useState<CsvPreview | null>(null);
-  const [result, setResult] = useState<ImportResult | null>(null);
-  const [filter, setFilter] = useState<RowFilter>("all");
+  const [report, setReport] = useState<ImportReport | null>(null);
+  const [fileName, setFileName] = useState("");
   const [dragging, setDragging] = useState(false);
 
-  const handleFile = useCallback(async (file: File) => {
-    if (!/\.csv$/i.test(file.name)) {
-      setError("只支持 .csv 文件（支付宝/微信导出的账单）");
-      return;
-    }
-    if (file.size > MAX_SIZE) {
-      setError("文件超过 10MB，请拆分后再导入");
-      return;
-    }
+  const upload = useCallback(
+    async (file: File) => {
+      if (!/\.csv$/i.test(file.name)) {
+        setError("只支持 .csv 文件（支付宝/微信导出的账单）");
+        return;
+      }
+      if (file.size > MAX_SIZE) {
+        setError("文件超过 10MB，请拆分后再导入");
+        return;
+      }
 
-    setBusy("parsing");
-    setError(null);
-    try {
-      const next = await previewCsv(file);
-      setPreview(next);
-      setFilter("all");
-      setStep("preview");
-    } catch (err) {
-      setPreview(null);
-      setError(err instanceof ApiError ? err.message : "解析失败，请检查文件");
-    } finally {
-      setBusy(null);
-    }
-  }, []);
+      setBusy("uploading");
+      setError(null);
+      setFileName(file.name);
+      try {
+        const result = await importCsv(file);
+        setReport(result);
+        setStep("done");
+        refreshInbox();
+      } catch (err) {
+        setReport(null);
+        setError(err instanceof ApiError ? err.message : "导入失败，请检查文件或后端是否已启动");
+      } finally {
+        setBusy(null);
+      }
+    },
+    [refreshInbox],
+  );
 
   const loadSample = useCallback(
     async (name: string) => {
-      setBusy("parsing");
       setError(null);
+      setBusy("uploading");
       try {
         const response = await fetch(`/samples/${name}`);
         if (!response.ok) throw new Error("sample missing");
         const blob = await response.blob();
-        await handleFile(new File([blob], name, { type: "text/csv" }));
+        await upload(new File([blob], name, { type: "text/csv" }));
       } catch {
         setError("样例文件加载失败");
         setBusy(null);
       }
     },
-    [handleFile],
+    [upload],
   );
-
-  const confirmImport = useCallback(async () => {
-    if (!preview?.source) {
-      setError("无法识别账单来源（支付宝 / 微信），请确认文件是否完整");
-      return;
-    }
-    const rows = preview.rows
-      .filter((row) => row.status === "new" && row.occurredAt && row.amount !== null && row.direction && row.externalId)
-      .map((row) => ({
-        occurredAt: row.occurredAt as string,
-        merchant: row.merchant,
-        note: row.note,
-        amount: row.amount as number,
-        direction: row.direction as "EXPENSE" | "INCOME" | "TRANSFER",
-        externalId: row.externalId as string,
-      }));
-
-    if (rows.length === 0) return;
-
-    setBusy("committing");
-    setError(null);
-    try {
-      const record = await commitCsvImport({
-        fileName: preview.fileName,
-        source: preview.source,
-        rows,
-        failed: preview.failed,
-        duplicated: preview.duplicated,
-      });
-      setResult(record);
-      setStep("done");
-      refreshInbox();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "入账失败，请重试");
-    } finally {
-      setBusy(null);
-    }
-  }, [preview, refreshInbox]);
 
   function reset() {
     setStep("pick");
-    setPreview(null);
-    setResult(null);
+    setReport(null);
     setError(null);
-    setFilter("all");
     if (inputRef.current) inputRef.current.value = "";
   }
 
   function exportFailures() {
-    if (!preview) return;
-    const failed = preview.rows.filter((row) => row.status === "failed");
+    if (!report) return;
     const lines = [
-      "行号,交易时间,商户,金额（元）,失败原因",
-      ...failed.map((row) =>
-        [
-          row.rowNumber,
-          row.occurredAt ?? "",
-          row.merchant,
-          row.amount === null ? "" : (row.amount / 100).toFixed(2),
-          row.reason ?? "",
-        ]
-          .map(csvCell)
-          .join(","),
-      ),
+      "行号,原因,原始行",
+      ...report.failures.map((item) => [item.rowNumber, item.reason, item.raw ?? ""].map(csvCell).join(",")),
     ];
     const blob = new Blob([`\uFEFF${lines.join("\n")}`], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = `导入失败行-${preview.fileName.replace(/\.csv$/i, "")}.csv`;
+    anchor.download = `导入失败行-${fileName.replace(/\.csv$/i, "")}.csv`;
     anchor.click();
     URL.revokeObjectURL(url);
   }
 
-  const filteredRows = useMemo(() => {
-    if (!preview) return [];
-    if (filter === "all") return preview.rows;
-    return preview.rows.filter((row) => row.status === filter);
-  }, [preview, filter]);
-
-  const stepIndex = step === "pick" ? 0 : step === "preview" ? 1 : 2;
+  const stepIndex = step === "pick" ? 0 : 1;
 
   return (
     <div className="flex flex-col gap-4">
@@ -192,7 +121,7 @@ export function CsvImportView() {
         <div>
           <h1 className="text-[15px] font-bold tracking-tight">CSV 账单导入</h1>
           <p className="mt-1 text-[11px] text-ink-3">
-            支付宝 / 微信导出文件 · 自动跳表头、处理 GBK、按（来源 + 交易单号）幂等去重
+            支付宝 / 微信导出文件 · 服务端解析、GBK 自动识别、按（来源 + 交易单号）幂等去重
           </p>
         </div>
         <Link
@@ -229,10 +158,10 @@ export function CsvImportView() {
             </span>
           );
         })}
-        {preview ? (
+        {fileName ? (
           <span className="ml-auto flex items-center gap-1.5">
-            <Chip>{preview.fileName}</Chip>
-            {preview.source ? <Chip tone="coral">{SOURCE_LABEL[preview.source]}</Chip> : null}
+            <Chip>{fileName}</Chip>
+            {report ? <Chip tone="coral">已入库</Chip> : null}
           </span>
         ) : null}
       </div>
@@ -248,7 +177,7 @@ export function CsvImportView() {
         <Card className="p-4">
           <CardHeader
             title="选择账单文件"
-            hint="≤10MB，单次 1000 条以内解析并入库 ≤3s"
+            hint="≤10MB；解析入库一次完成，重复单号自动跳过"
             action={<Chip>CSV</Chip>}
           />
 
@@ -262,17 +191,17 @@ export function CsvImportView() {
               event.preventDefault();
               setDragging(false);
               const file = event.dataTransfer.files?.[0];
-              if (file) void handleFile(file);
+              if (file) void upload(file);
             }}
             className={cx(
               "mx-4 flex cursor-pointer flex-col items-center gap-1.5 rounded-md border border-dashed px-6 py-10 text-center transition-colors",
               dragging ? "border-coral bg-coral-50" : "border-line bg-canvas hover:bg-sunken/60",
-              busy === "parsing" && "pointer-events-none opacity-60",
+              busy === "uploading" && "pointer-events-none opacity-60",
             )}
           >
             <Upload size={18} className="text-ink-4" />
             <span className="text-[11px] font-semibold">
-              {busy === "parsing" ? "解析中…" : "拖拽 CSV 到这里，或点击选择文件"}
+              {busy === "uploading" ? "上传并解析中…" : "拖拽 CSV 到这里，或点击选择文件"}
             </span>
             <span className="text-[9.5px] text-ink-4">
               支付宝（GBK，24 行表头）· 微信（UTF-8，16 行表头）
@@ -284,7 +213,7 @@ export function CsvImportView() {
               className="sr-only"
               onChange={(event) => {
                 const file = event.target.files?.[0];
-                if (file) void handleFile(file);
+                if (file) void upload(file);
               }}
             />
           </label>
@@ -296,7 +225,7 @@ export function CsvImportView() {
                 key={sample.name}
                 variant="tiny"
                 onClick={() => void loadSample(sample.name)}
-                className={cx(busy === "parsing" && "pointer-events-none opacity-60")}
+                className={cx(busy === "uploading" && "pointer-events-none opacity-60")}
               >
                 <FileSpreadsheet size={11} />
                 {sample.label}
@@ -305,7 +234,7 @@ export function CsvImportView() {
             ))}
           </div>
 
-          {busy === "parsing" ? (
+          {busy === "uploading" ? (
             <div className="flex flex-col gap-2 px-4 pb-4">
               <Skeleton className="h-3 w-full" />
               <Skeleton className="h-3 w-3/4" />
@@ -315,179 +244,100 @@ export function CsvImportView() {
         </Card>
       ) : null}
 
-      {step === "preview" && preview ? (
+      {step === "done" && report ? (
         <div className="flex flex-col gap-3">
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <Card className="p-3">
-              <p className="text-[9.5px] text-ink-3">可入账</p>
-              <p className="nums text-[18px] font-bold text-mint-ink">{preview.newCount}</p>
-            </Card>
-            <Card className="p-3">
-              <p className="text-[9.5px] text-ink-3">重复（跳过）</p>
-              <p className="nums text-[18px] font-bold">{preview.duplicated}</p>
-            </Card>
-            <Card className="p-3">
-              <p className="text-[9.5px] text-ink-3">解析失败</p>
-              <p
-                className={cx(
-                  "nums text-[18px] font-bold",
-                  preview.failed > 0 ? "text-alert-ink" : "text-ink-4",
-                )}
-              >
-                {preview.failed}
+              <p className="text-[9.5px] text-ink-3">识别行数</p>
+              <p className="nums text-[18px] font-bold">{report.recognized}</p>
+              <p className="text-[8.5px] text-ink-4">
+                {report.skippedHeaderRows > 0
+                  ? `跳过 ${report.skippedHeaderRows} 行表头`
+                  : "表头与空行自动跳过"}
               </p>
             </Card>
             <Card className="p-3">
-              <p className="text-[9.5px] text-ink-3">数据行数</p>
-              <p className="nums text-[18px] font-bold">{preview.totalRows}</p>
-              <p className="text-[8.5px] text-ink-4">已跳过 {preview.skippedHeaderRows} 行表头</p>
+              <p className="text-[9.5px] text-ink-3">新建</p>
+              <p className="nums text-[18px] font-bold text-mint-ink">{report.created}</p>
+              <p className="text-[8.5px] text-ink-4">耗时 {report.durationMs}ms</p>
+            </Card>
+            <Card className="p-3">
+              <p className="text-[9.5px] text-ink-3">重复跳过</p>
+              <p className="nums text-[18px] font-bold">{report.duplicated}</p>
+              <p className="text-[8.5px] text-ink-4">来源 + 交易单号</p>
+            </Card>
+            <Card className="p-3">
+              <p className="text-[9.5px] text-ink-3">解析失败</p>
+              <p className={cx("nums text-[18px] font-bold", report.failed > 0 ? "text-alert-ink" : "text-ink-4")}>
+                {report.failed}
+              </p>
+              <p className="text-[8.5px] text-ink-4">不阻塞其余入账</p>
             </Card>
           </div>
 
-          <Card>
-            <CardHeader
-              title="解析结果"
-              hint={`共 ${preview.rows.length} 行`}
-              action={
-                <span className="flex flex-wrap items-center gap-1">
-                  {(
-                    [
-                      ["all", `全部 ${preview.rows.length}`],
-                      ["new", `仅新建 ${preview.newCount}`],
-                      ["duplicate", `仅重复 ${preview.duplicated}`],
-                      ["failed", `仅失败 ${preview.failed}`],
-                    ] as Array<[RowFilter, string]>
-                  ).map(([value, label]) => (
-                    <button
-                      key={value}
-                      type="button"
-                      onClick={() => setFilter(value)}
-                      className={cx(
-                        "rounded-pill px-2 py-0.5 text-[9.5px]",
-                        filter === value
-                          ? "bg-coral-50 font-semibold text-coral-ink ring-1 ring-coral-100"
-                          : "text-ink-3 hover:bg-sunken",
-                      )}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </span>
-              }
-            />
-
-            <div className="hidden items-center gap-2 border-b border-line px-4 pb-1.5 text-[9px] text-ink-4 sm:flex">
-              <span className="w-8">行号</span>
-              <span className="w-[92px]">交易时间</span>
-              <span className="flex-1">商户 / 名称</span>
-              <span className="w-[80px] text-right">金额</span>
-              <span className="w-[86px] text-right">状态</span>
-            </div>
-
-            <ul className="max-h-[320px] overflow-y-auto">
-              {filteredRows.length === 0 ? (
-                <li className="px-4 py-6 text-center text-[10px] text-ink-4">该分组没有记录</li>
-              ) : null}
-              {filteredRows.map((row) => (
-                <li
-                  key={`${row.rowNumber}-${row.externalId ?? "x"}`}
-                  className="flex items-center gap-2 border-b border-line-soft px-4 py-1.5 text-[10px] last:border-b-0"
-                >
-                  <span className="hidden w-8 shrink-0 text-ink-4 sm:block">{row.rowNumber}</span>
-                  <span className="hidden w-[92px] shrink-0 text-ink-3 sm:block">
-                    {row.occurredAt ? row.occurredAt.slice(5, 16).replace("T", " ") : "—"}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate">{row.merchant}</span>
-                    <span className="block truncate text-[9px] text-ink-4 sm:hidden">
-                      L{row.rowNumber} ·{" "}
-                      {row.occurredAt ? row.occurredAt.slice(5, 16).replace("T", " ") : "时间缺失"}
-                      {row.status !== "new" && row.reason ? ` · ${row.reason}` : ""}
-                    </span>
-                    {row.status === "failed" && row.reason ? (
-                      <span className="hidden truncate text-[9px] text-alert-ink sm:block">
-                        {row.reason}
-                      </span>
-                    ) : row.status === "duplicate" && row.reason ? (
-                      <span className="hidden truncate text-[9px] text-ink-4 sm:block">
-                        {row.reason}
-                      </span>
+          {report.failures.length > 0 ? (
+            <Card>
+              <CardHeader
+                title="失败明细"
+                hint={`共 ${report.failed} 行，展示前 ${report.failures.length} 条`}
+                action={
+                  <Button variant="tiny" onClick={exportFailures}>
+                    <Download size={11} />
+                    导出失败行
+                  </Button>
+                }
+              />
+              <ul className="max-h-[240px] overflow-y-auto">
+                {report.failures.map((item) => (
+                  <li
+                    key={item.rowNumber}
+                    className="border-b border-line-soft px-4 py-2 text-[10px] last:border-b-0"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="w-9 shrink-0 text-ink-4">L{item.rowNumber}</span>
+                      <span className="min-w-0 flex-1 truncate text-alert-ink">{item.reason}</span>
+                    </div>
+                    {item.raw ? (
+                      <p className="mt-0.5 truncate pl-9 text-[9px] text-ink-4">{item.raw}</p>
                     ) : null}
-                  </span>
-                  <span className="nums w-[76px] shrink-0 text-right">
-                    {row.amount === null ? "—" : formatCents(row.amount)}
-                  </span>
-                  <span className="w-[78px] shrink-0 text-right">{statusChip(row.status)}</span>
-                </li>
-              ))}
-            </ul>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          ) : null}
 
-            <p className="px-4 pt-1.5 text-[8.5px] leading-relaxed text-ink-4">
-              行号为文件中的实际行号（含表头），便于对照原始文件排查。
+          <Card className="flex flex-col items-center gap-2 px-6 py-8 text-center">
+            <span
+              className={cx(
+                "flex h-10 w-10 items-center justify-center rounded-full",
+                report.created > 0 ? "bg-mint-50 text-mint-ink" : "bg-alert-50 text-alert-ink",
+              )}
+            >
+              {report.created > 0 ? <Check size={18} /> : <TriangleAlert size={17} />}
+            </span>
+            <p className="text-[14px] font-semibold">
+              {report.created > 0 ? `已入库 ${report.created} 条` : "没有记录入账"}
             </p>
-
-            <div className="flex flex-wrap items-center gap-2 border-t border-line-soft px-4 py-2.5">
-              <span className="text-[9.5px] text-ink-4">
-                {preview.newCount > 0 ? `将写入 ${preview.newCount} 条；` : ""}
-                {preview.duplicated} 条重复跳过、{preview.failed} 条失败不入库
-              </span>
-              <span className="ml-auto flex items-center gap-1.5">
-                <Button variant="ghost" onClick={reset}>
-                  <RefreshCw size={11} />
-                  重新选择
-                </Button>
-                <Button
-                  variant="primary"
-                  onClick={() => void confirmImport()}
-                  className={cx(
-                    (preview.newCount === 0 || busy === "committing") &&
-                      "pointer-events-none opacity-50",
-                  )}
-                >
-                  <Check size={12} />
-                  {busy === "committing" ? "入账中…" : `确认入账 ${preview.newCount} 条`}
-                </Button>
-              </span>
+            <p className="text-[10px] text-ink-4">
+              {fileName} · 识别 {report.recognized} 行 · 重复 {report.duplicated} · 失败 {report.failed}
+            </p>
+            <p className="max-w-[26rem] text-[9.5px] leading-relaxed text-ink-4">
+              {report.created > 0
+                ? "命中关键词规则的记录已自动分类；未命中的进入待分类收件箱，可逐条归类或沉淀规则。"
+                : "文件里没有可入账的记录。若是格式不符，请确认导出的是支付宝/微信账单 CSV；失败行可导出后核对。"}
+            </p>
+            <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+              <ButtonLink href="/ledger">查看账本</ButtonLink>
+              <ButtonLink href="/inbox" variant="ghost">
+                去收件箱
+              </ButtonLink>
+              <Button variant="ghost" onClick={reset}>
+                <RefreshCw size={11} />
+                再导入一份
+              </Button>
             </div>
           </Card>
-
-          {preview.failed > 0 ? (
-            <p className="rounded-sm border border-dashed border-line bg-canvas px-3 py-2 text-[9.5px] leading-relaxed text-ink-4">
-              失败行不会阻塞其余记录入库；可入账后再导出失败行核对，或修正文件后重新上传。
-            </p>
-          ) : null}
         </div>
-      ) : null}
-
-      {step === "done" && result ? (
-        <Card className="flex flex-col items-center gap-2 px-6 py-10 text-center">
-          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-mint-50 text-mint-ink">
-            <Check size={18} />
-          </span>
-          <p className="text-[14px] font-semibold">已入账 {result.created} 条</p>
-          <p className="text-[10px] text-ink-4">
-            {result.fileName} · {SOURCE_LABEL[result.source]} · 跳过重复 {result.duplicated} · 解析失败{" "}
-            {result.failed}
-          </p>
-          <p className="max-w-[26rem] text-[9.5px] leading-relaxed text-ink-4">
-            命中关键词规则的记录已自动分类；未命中的进入待分类收件箱，可逐条归类或沉淀规则。
-          </p>
-          <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
-            <ButtonLink href="/ledger">查看账本</ButtonLink>
-            <ButtonLink href="/inbox" variant="ghost">
-              去收件箱
-            </ButtonLink>
-            <Button variant="ghost" onClick={reset}>
-              再导入一份
-            </Button>
-            {result.failed > 0 && preview ? (
-              <Button variant="ghost" onClick={exportFailures}>
-                <Download size={11} />
-                导出失败行
-              </Button>
-            ) : null}
-          </div>
-        </Card>
       ) : null}
     </div>
   );

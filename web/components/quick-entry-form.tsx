@@ -8,7 +8,8 @@ import { Divider } from "@/components/ui";
 import { useInboxCount } from "@/components/inbox-count";
 import { ApiError, createTransaction, suggestCategory } from "@/lib/api/client";
 import type { CategorySuggestion, Transaction } from "@/lib/api/types";
-import { CATEGORIES, DEMO_TODAY, categoryName } from "@/lib/dict";
+import { useCategories, nameOf } from "@/lib/categories";
+import { DEMO_TODAY } from "@/lib/dict";
 import { formatCents, parseYuanToCents } from "@/lib/format";
 
 type Errors = { merchant?: string; amount?: string; date?: string };
@@ -21,6 +22,7 @@ function fieldClass(error?: string) {
 }
 
 export function QuickEntryForm() {
+  const categories = useCategories();
   const { refresh: refreshInbox } = useInboxCount();
   const [merchant, setMerchant] = useState("");
   const [amount, setAmount] = useState("");
@@ -172,7 +174,9 @@ export function QuickEntryForm() {
                   : "（未命中规则则进收件箱）"}
             </span>
             <div className="flex flex-wrap items-center gap-1.5">
-              {CATEGORIES.map((category) => {
+              {categories
+                .filter((category) => category.type === direction)
+                .map((category) => {
                 const active = effectiveCategory === category.id;
                 return (
                   <button
@@ -303,7 +307,7 @@ export function QuickEntryForm() {
             <Check size={11} className="mt-0.5 shrink-0" />
             <span>
               已记入账本：{created.merchant} · {formatCents(created.amount)} ·{" "}
-              {categoryName(created.categoryId) ?? "未分类"} ·{" "}
+              {nameOf(categories, created.categoryId) ?? "未分类"} ·{" "}
               {created.occurredAt.slice(5, 16).replace("T", " ")}
               <Link href="/ledger" className="ml-1.5 underline decoration-dotted underline-offset-2">
                 去账本查看
@@ -332,7 +336,7 @@ export function QuickEntryForm() {
               </p>
               <p className="mt-0.5 truncate text-[9px] text-ink-4">
                 {(date || "——").slice(5)} {time || "12:00"} ·{" "}
-                {categoryName(effectiveCategory) ?? "未分类"} · MANUAL
+                {nameOf(categories, effectiveCategory) ?? "未分类"} · MANUAL
               </p>
             </div>
             <span

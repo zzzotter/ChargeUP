@@ -14,9 +14,9 @@ import type {
   CategoryType,
   CategoryWithCount,
   CsvPreview,
-  ImportCommitRow,
+  ImportFailure,
   ImportRecord,
-  ImportResult,
+  ImportReport,
   ImportSource,
   InboxResult,
   LedgerFilters,
@@ -569,33 +569,6 @@ function hasExternal(source: ImportSource, externalId: string | null | undefined
   return DB.some((tx) => !tx.deletedAt && tx.source === source && tx.externalId === externalId);
 }
 
-/** 幂等去重：库内已存在（来源 + 交易单号）或本文件内重复 → 标记为 duplicate */
-export function annotateCsvPreview(preview: CsvPreview): CsvPreview {
-  const seen = new Set<string>();
-
-  const rows = preview.rows.map((row) => {
-    if (row.status === "failed" || !row.externalId) return row;
-    const key = `${preview.source ?? "UNKNOWN"}:${row.externalId}`;
-
-    if (preview.source && hasExternal(preview.source, row.externalId)) {
-      return { ...row, status: "duplicate" as const, reason: "库中已存在（来源 + 交易单号）" };
-    }
-    if (seen.has(key)) {
-      return { ...row, status: "duplicate" as const, reason: "与本文件前面的行单号重复" };
-    }
-    seen.add(key);
-    return row;
-  });
-
-  return {
-    ...preview,
-    rows,
-    newCount: rows.filter((row) => row.status === "new").length,
-    duplicated: rows.filter((row) => row.status === "duplicate").length,
-    failed: rows.filter((row) => row.status === "failed").length,
-  };
-}
-
 /** 退款自动关联：金额相同、7 天内、商户名含「退款」的收入行（§F-P0-03） */
 function linkRefunds(created: Transaction[]) {
   for (const tx of created) {
@@ -615,39 +588,64 @@ function linkRefunds(created: Transaction[]) {
   }
 }
 
-/** 确认入账：只写 new 行，命中规则的自动分类，未命中进收件箱 */
-export function commitCsvImport(input: {
-  fileName: string;
-  source: ImportSource;
-  rows: ImportCommitRow[];
-  failed?: number;
-  /** 预览阶段已判定为重复的行数，合并进导入记录 */
-  duplicated?: number;
-}): ImportResult {
-  if (!input.fileName) throw new StoreError(422, "VALIDATION_ERROR", "缺少文件名");
-  if (input.source !== "ALIPAY" && input.source !== "WECHAT") {
+/** 单阶段导入：解析 → 去重 → 入库，返回 ImportReport（对齐后端 POST /imports/csv 契约） */
+export function processCsvImport(
+  fileName: string,
+  source: ImportSource,
+  preview: CsvPreview,
+): ImportReport {
+  if (!fileName) throw new StoreError(422, "VALIDATION_ERROR", "缺少文件名");
+  if (source !== "ALIPAY" && source !== "WECHAT") {
     throw new StoreError(422, "VALIDATION_ERROR", "来源必须是 ALIPAY 或 WECHAT");
   }
-  if (!Array.isArray(input.rows)) {
-    throw new StoreError(422, "VALIDATION_ERROR", "rows 必须是数组");
-  }
 
+  const startTime = Date.now();
+  const seen = new Set<string>();
   const created: Transaction[] = [];
-  let duplicated = input.duplicated ?? 0;
+  let intraFileDups = 0;
+  let dbDups = 0;
   const base = Date.now();
 
-  input.rows.forEach((row, index) => {
-    if (hasExternal(input.source, row.externalId)) {
-      duplicated += 1;
-      return;
+  if (source) {
+    for (const row of preview.rows) {
+      if (row.status === "failed" || !row.externalId) continue;
+      const key = `${source}:${row.externalId}`;
+
+      if (hasExternal(source, row.externalId)) {
+        dbDups += 1;
+        continue;
+      }
+      if (seen.has(key)) {
+        intraFileDups += 1;
+        continue;
+      }
+      seen.add(key);
     }
+  }
+
+  const totalDuplicated = dbDups + intraFileDups;
+  const newRows = preview.rows.filter((row) => {
+    if (row.status === "failed" || !row.externalId) return false;
+    if (!source) return row.status === "new";
+    return !hasExternal(source, row.externalId) && !seen.has(`${source}:${row.externalId}`);
+  });
+
+  // 重新计算 seen，用于创建交易时的去重
+  const usedKeys = new Set<string>();
+
+  newRows.forEach((row, index) => {
+    if (!row.occurredAt || !row.amount || !row.direction || !row.externalId) return;
+    const key = `${source}:${row.externalId}`;
+    if (hasExternal(source, row.externalId) || usedKeys.has(key)) return;
+    usedKeys.add(key);
+
     const suggestion = testRule(row.merchant);
     const tx: Transaction = {
       id: `i${base}-${index}`,
       occurredAt: row.occurredAt,
       merchant: row.merchant,
       categoryId: suggestion.categoryId,
-      source: input.source,
+      source,
       amount: row.amount,
       direction: row.direction,
       status: suggestion.categoryId ? "classified" : "uncategorized",
@@ -663,19 +661,52 @@ export function commitCsvImport(input: {
 
   linkRefunds(created);
 
-  const record: ImportResult = {
+  const failures: ImportFailure[] = preview.rows
+    .filter((row) => row.status === "failed")
+    .map((row) => ({ rowNumber: row.rowNumber, reason: row.reason ?? "未知错误", raw: null }));
+
+  const record: ImportRecord = {
     importId: `imp${base}`,
-    fileName: input.fileName,
-    source: input.source,
+    fileName,
+    source,
     created: created.length,
-    duplicated,
-    failed: input.failed ?? 0,
+    duplicated: totalDuplicated,
+    failed: preview.rows.filter((row) => row.status === "failed").length,
     createdAt: new Date().toISOString(),
   };
   IMPORTS.unshift(record);
-  return record;
+
+  return {
+    importId: record.importId,
+    recognized: preview.totalRows,
+    skippedHeaderRows: preview.skippedHeaderRows,
+    duplicated: totalDuplicated,
+    failed: record.failed,
+    created: record.created,
+    failures,
+    durationMs: Date.now() - startTime,
+  };
 }
 
-export function listImports(): ImportRecord[] {
-  return IMPORTS.slice(0, 20);
+/** 对齐后端 GET /imports：返回 Page 对象（items 用后端字段名 id/filename 等） */
+export function listImportsPage(
+  page: number,
+  pageSize: number,
+): { items: Array<{ id: string; filename: string; source: ImportSource; created: number; duplicated: number; failed: number; createdAt: string }>; page: number; pageSize: number; total: number } {
+  const total = IMPORTS.length;
+  const start = (page - 1) * pageSize;
+  return {
+    items: IMPORTS.slice(start, start + pageSize).map((item) => ({
+      id: item.importId,
+      filename: item.fileName,
+      source: item.source,
+      created: item.created,
+      duplicated: item.duplicated,
+      failed: item.failed,
+      createdAt: item.createdAt,
+    })),
+    page,
+    pageSize,
+    total,
+  };
 }

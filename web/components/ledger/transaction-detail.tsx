@@ -13,6 +13,7 @@ import {
   CardHeader,
   Chip,
   Divider,
+  ErrorState,
   PageHeader,
   Skeleton,
   cx,
@@ -44,6 +45,7 @@ export function TransactionDetail({ id }: { id: string }) {
 
   const [status, setStatus] = useState<Status>("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const [tx, setTx] = useState<Transaction | null>(null);
   const [categories, setCategories] = useState<CategoryWithCount[]>([]);
 
@@ -92,7 +94,7 @@ export function TransactionDetail({ id }: { id: string }) {
     return () => {
       alive = false;
     };
-  }, [id, hydrate]);
+  }, [id, hydrate, reloadKey]);
 
   const isTransfer = tx?.direction === "TRANSFER";
 
@@ -176,15 +178,18 @@ export function TransactionDetail({ id }: { id: string }) {
     return (
       <div className="flex flex-col gap-4">
         <PageHeader title="交易详情" subtitle="无法打开这条记录" />
-        <Card className="flex flex-col items-center gap-2 px-6 py-12 text-center">
-          <p className="text-xs font-semibold text-ink-2">{loadError ?? "记录不存在"}</p>
-          <p className="max-w-[22rem] text-[10px] leading-relaxed text-ink-4">
-            记录可能已被删除（软删除后不再出现在列表与详情），或链接里的编号不正确。
-          </p>
-          <ButtonLink href="/ledger" variant="ghost" className="mt-1">
-            <ChevronLeft size={11} />
-            返回账本
-          </ButtonLink>
+        <Card>
+          <ErrorState
+            title="无法打开这条记录"
+            description={`${loadError ?? "记录不存在"}　可能已被删除（软删除后不再出现在列表与详情），或链接里的编号不正确。`}
+            onRetry={() => setReloadKey((key) => key + 1)}
+            extra={
+              <ButtonLink href="/ledger" variant="ghost">
+                <ChevronLeft size={11} />
+                返回账本
+              </ButtonLink>
+            }
+          />
         </Card>
       </div>
     );

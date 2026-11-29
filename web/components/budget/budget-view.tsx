@@ -10,6 +10,7 @@ import {
   CardHeader,
   Chip,
   Divider,
+  ErrorState,
   PageHeader,
   Skeleton,
   cx,
@@ -180,12 +181,8 @@ export function BudgetView() {
       ) : null}
 
       {status === "error" ? (
-        <Card className="flex flex-col items-center gap-2 px-6 py-12 text-center">
-          <p className="text-xs font-semibold text-ink-2">预算加载失败</p>
-          <p className="text-[10px] text-ink-4">{error}</p>
-          <Button variant="ghost" onClick={() => void load()}>
-            重试
-          </Button>
+        <Card>
+          <ErrorState title="预算加载失败" description={error} onRetry={() => void load()} />
         </Card>
       ) : null}
 

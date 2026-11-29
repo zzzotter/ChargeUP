@@ -11,6 +11,7 @@ import {
   CardHeader,
   Chip,
   Divider,
+  ErrorState,
   PageHeader,
   Skeleton,
   cx,
@@ -151,7 +152,22 @@ export function CategoriesView() {
         </p>
       ) : null}
 
-      <div className="grid items-start gap-3 lg:grid-cols-[268px_1fr]">
+      {status === "error" ? (
+        <Card>
+          <ErrorState
+            title="分类与规则加载失败"
+            description={error}
+            onRetry={() => void load()}
+          />
+        </Card>
+      ) : null}
+
+      <div
+        className={cx(
+          "grid items-start gap-3 lg:grid-cols-[268px_1fr]",
+          status === "error" && "hidden",
+        )}
+      >
         {/* 左：分类 */}
         <Card>
           <CardHeader

@@ -9,10 +9,8 @@ import type {
   CategorySuggestion,
   CategoryType,
   CategoryWithCount,
-  CsvPreview,
-  ImportCommitRow,
   ImportRecord,
-  ImportResult,
+  ImportReport,
   ImportSource,
   InboxResult,
   MonthSummary,
@@ -129,27 +127,36 @@ export function getCategoryBreakdown(month: string): Promise<CategorySlice[]> {
 
 /* ------------------------------------------------------------ 账单导入（CSV） */
 
-export function previewCsv(file: File): Promise<CsvPreview> {
+/** 真实后端契约：上传即解析入库，一次调用返回导入报告 */
+export function importCsv(file: File, source?: ImportSource): Promise<ImportReport> {
   const form = new FormData();
   form.append("file", file);
-  return request<CsvPreview>("/imports/csv", { method: "POST", body: form });
+  if (source) form.append("source", source);
+  return request<ImportReport>("/imports/csv", { method: "POST", body: form });
 }
 
-export function commitCsvImport(input: {
-  fileName: string;
+type ImportRecordRaw = {
+  id: string;
+  filename: string;
   source: ImportSource;
-  rows: ImportCommitRow[];
-  failed?: number;
-  duplicated?: number;
-}): Promise<ImportResult> {
-  return request<ImportResult>("/imports/csv/commit", {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
-}
+  created: number;
+  duplicated: number;
+  failed: number;
+  createdAt: string;
+};
 
-export function listImports(): Promise<ImportRecord[]> {
-  return request<ImportRecord[]>("/imports");
+/** 后端返回 Page 且字段为 filename/id，这里映射成前端视图模型 */
+export async function listImports(): Promise<ImportRecord[]> {
+  const page = await request<{ items: ImportRecordRaw[] }>("/imports?page=1&pageSize=20");
+  return page.items.map((item) => ({
+    importId: item.id,
+    fileName: item.filename,
+    source: item.source,
+    created: item.created,
+    duplicated: item.duplicated,
+    failed: item.failed,
+    createdAt: item.createdAt,
+  }));
 }
 
 /* -------------------------------------------------------------- 预算与预警 */

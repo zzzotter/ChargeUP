@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import { Card, CardHeader, Chip, Skeleton } from "@/components/ui";
+import { Card, CardHeader, Chip, ErrorState, Skeleton } from "@/components/ui";
 import { listImports } from "@/lib/api/client";
 import type { ImportRecord } from "@/lib/api/types";
 import { SOURCE_LABEL } from "@/lib/dict";
@@ -11,29 +11,42 @@ function formatTime(iso: string) {
   return iso.slice(5, 16).replace("T", " ");
 }
 
-/** 导入历史：读取 /imports，失败时静默降级为空列表 */
+/** 导入历史：读取 /imports，提供加载 / 空 / 错误三态 */
 export function ImportHistory() {
   const [items, setItems] = useState<ImportRecord[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [nonce, setNonce] = useState(0);
 
   useEffect(() => {
     let alive = true;
+    setItems(null);
+    setFailed(false);
     listImports()
       .then((records) => {
         if (alive) setItems(records);
       })
       .catch(() => {
-        if (alive) setItems([]);
+        if (!alive) return;
+        setItems([]);
+        setFailed(true);
       });
     return () => {
       alive = false;
     };
-  }, []);
+  }, [nonce]);
 
   return (
     <Card>
       <CardHeader title="导入历史" hint="CSV 内容脱敏后才写日志" />
       <div className="px-4 pb-3.5">
-        {items === null ? (
+        {failed ? (
+          <ErrorState
+            title="导入历史加载失败"
+            description="历史记录接口没有响应；可重试，或稍后再看。"
+            onRetry={() => setNonce((value) => value + 1)}
+            compact
+          />
+        ) : items === null ? (
           <div className="flex flex-col gap-2 py-1">
             {[0, 1, 2].map((index) => (
               <Skeleton key={index} className="h-3 w-full" />
