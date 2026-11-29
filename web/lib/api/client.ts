@@ -145,10 +145,22 @@ type ImportRecordRaw = {
   createdAt: string;
 };
 
-/** 后端返回 Page 且字段为 filename/id，这里映射成前端视图模型 */
-export async function listImports(): Promise<ImportRecord[]> {
-  const page = await request<{ items: ImportRecordRaw[] }>("/imports?page=1&pageSize=20");
-  return page.items.map((item) => ({
+type ImportPageRaw = {
+  items: ImportRecordRaw[];
+  page: number;
+  pageSize: number;
+  total: number;
+};
+
+/** 对齐后端 GET /imports：返回分页对象 Page<ImportRecord>，组件取 page.items */
+export async function listImports(
+  pageNum = 1,
+  pageSize = 20,
+): Promise<Page<ImportRecord>> {
+  const raw = await request<ImportPageRaw>(
+    `/imports?page=${pageNum}&pageSize=${pageSize}`,
+  );
+  const items: ImportRecord[] = (raw.items ?? []).map((item) => ({
     importId: item.id,
     fileName: item.filename,
     source: item.source,
@@ -157,6 +169,12 @@ export async function listImports(): Promise<ImportRecord[]> {
     failed: item.failed,
     createdAt: item.createdAt,
   }));
+  return {
+    items,
+    page: raw.page ?? pageNum,
+    pageSize: raw.pageSize ?? pageSize,
+    total: raw.total ?? items.length,
+  };
 }
 
 /* -------------------------------------------------------------- 预算与预警 */

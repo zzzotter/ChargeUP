@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 
 import { Card, CardHeader, Chip, ErrorState, Skeleton } from "@/components/ui";
 import { listImports } from "@/lib/api/client";
-import type { ImportRecord } from "@/lib/api/types";
+import type { ImportRecord, Page } from "@/lib/api/types";
 import { SOURCE_LABEL } from "@/lib/dict";
 
 function formatTime(iso: string) {
@@ -13,21 +13,21 @@ function formatTime(iso: string) {
 
 /** 导入历史：读取 /imports，提供加载 / 空 / 错误三态 */
 export function ImportHistory() {
-  const [items, setItems] = useState<ImportRecord[] | null>(null);
+  const [page, setPage] = useState<Page<ImportRecord> | null>(null);
   const [failed, setFailed] = useState(false);
   const [nonce, setNonce] = useState(0);
 
   useEffect(() => {
     let alive = true;
-    setItems(null);
+    setPage(null);
     setFailed(false);
     listImports()
-      .then((records) => {
-        if (alive) setItems(records);
+      .then((result) => {
+        if (alive) setPage(result);
       })
       .catch(() => {
         if (!alive) return;
-        setItems([]);
+        setPage({ items: [], page: 1, pageSize: 20, total: 0 });
         setFailed(true);
       });
     return () => {
@@ -35,9 +35,14 @@ export function ImportHistory() {
     };
   }, [nonce]);
 
+  const items = page?.items ?? null;
+
   return (
     <Card>
-      <CardHeader title="导入历史" hint="CSV 内容脱敏后才写日志" />
+      <CardHeader
+        title="导入历史"
+        hint={page && page.total > 0 ? `共 ${page.total} 条，显示最近 ${page.items.length} 条` : "CSV 内容脱敏后才写日志"}
+      />
       <div className="px-4 pb-3.5">
         {failed ? (
           <ErrorState
