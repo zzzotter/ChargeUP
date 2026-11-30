@@ -608,55 +608,37 @@ export function processCsvImport(
   }
 
   const startTime = Date.now();
-  const seen = new Set<string>();
-  const created: Transaction[] = [];
-  let intraFileDups = 0;
-  let dbDups = 0;
   const base = Date.now();
+  const created: Transaction[] = [];
+  /** 本文件内已出现过的单号（对齐后端 seen 集合） */
+  const seen = new Set<string>();
+  let duplicated = 0;
 
-  if (source) {
-    for (const row of preview.rows) {
-      if (row.status === "failed" || !row.externalId) continue;
-      const key = `${source}:${row.externalId}`;
+  for (const row of preview.rows) {
+    if (row.status === "failed") continue;
+    if (!row.externalId) continue;
+    if (!row.occurredAt || row.amount === null || !row.direction) continue;
 
-      if (hasExternal(source, row.externalId)) {
-        dbDups += 1;
-        continue;
-      }
-      if (seen.has(key)) {
-        intraFileDups += 1;
-        continue;
-      }
-      seen.add(key);
+    // 幂等去重：库内已存在 或 本文件内重复 → 计入 duplicated，不写库
+    if (hasExternal(source, row.externalId) || seen.has(row.externalId)) {
+      duplicated += 1;
+      continue;
     }
-  }
+    seen.add(row.externalId);
 
-  const totalDuplicated = dbDups + intraFileDups;
-  const newRows = preview.rows.filter((row) => {
-    if (row.status === "failed" || !row.externalId) return false;
-    if (!source) return row.status === "new";
-    return !hasExternal(source, row.externalId) && !seen.has(`${source}:${row.externalId}`);
-  });
+    // 与后端一致：TRANSFER 不参与自动分类
+    const suggestion = row.direction === "TRANSFER" ? null : testRule(row.merchant);
+    const categoryId = suggestion?.categoryId ?? null;
 
-  // 重新计算 seen，用于创建交易时的去重
-  const usedKeys = new Set<string>();
-
-  newRows.forEach((row, index) => {
-    if (!row.occurredAt || !row.amount || !row.direction || !row.externalId) return;
-    const key = `${source}:${row.externalId}`;
-    if (hasExternal(source, row.externalId) || usedKeys.has(key)) return;
-    usedKeys.add(key);
-
-    const suggestion = testRule(row.merchant);
     const tx: Transaction = {
-      id: `i${base}-${index}`,
+      id: `i${base}-${created.length}`,
       occurredAt: row.occurredAt,
       merchant: row.merchant,
-      categoryId: suggestion.categoryId,
+      categoryId,
       source,
       amount: row.amount,
       direction: row.direction,
-      status: suggestion.categoryId ? "classified" : "uncategorized",
+      status: categoryId ? "classified" : "uncategorized",
       note: row.note ?? undefined,
       externalId: row.externalId,
       refundOfTransactionId: null,
@@ -665,7 +647,7 @@ export function processCsvImport(
     };
     DB.push(tx);
     created.push(tx);
-  });
+  }
 
   linkRefunds(created);
 
@@ -678,17 +660,18 @@ export function processCsvImport(
     fileName,
     source,
     created: created.length,
-    duplicated: totalDuplicated,
-    failed: preview.rows.filter((row) => row.status === "failed").length,
+    duplicated,
+    failed: failures.length,
     createdAt: new Date().toISOString(),
   };
   IMPORTS.unshift(record);
 
   return {
     importId: record.importId,
-    recognized: preview.totalRows,
+    // 后端 recognized = 成功候选 + 重复行（即所有未被拒识的数据行）
+    recognized: created.length + duplicated,
     skippedHeaderRows: preview.skippedHeaderRows,
-    duplicated: totalDuplicated,
+    duplicated,
     failed: record.failed,
     created: record.created,
     failures,

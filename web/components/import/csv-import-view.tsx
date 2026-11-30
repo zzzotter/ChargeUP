@@ -252,7 +252,7 @@ export function CsvImportView() {
               <p className="nums text-[18px] font-bold">{report.recognized}</p>
               <p className="text-[8.5px] text-ink-4">
                 {report.skippedHeaderRows > 0
-                  ? `跳过 ${report.skippedHeaderRows} 行表头`
+                  ? `另跳过 ${report.skippedHeaderRows} 行空行/页脚`
                   : "表头与空行自动跳过"}
               </p>
             </Card>
