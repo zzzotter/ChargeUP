@@ -124,10 +124,7 @@ export type RuleTestResult = CategorySuggestion & {
   source: RuleSource | null;
 };
 
-export type InboxResult = {
-  items: Transaction[];
-  total: number;
-};
+export type InboxResult = Page<Transaction>;
 
 /** GET /stats/monthly —— 趋势图数据 */
 export type TrendPoint = {

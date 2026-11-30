@@ -18,7 +18,7 @@ import {
   cx,
 } from "@/components/ui";
 import { ApiError, batchClassify, listCategories, listInbox } from "@/lib/api/client";
-import type { CategoryWithCount, InboxResult, Transaction } from "@/lib/api/types";
+import type { CategoryWithCount, Transaction } from "@/lib/api/types";
 import { SOURCE_LABEL } from "@/lib/dict";
 import { formatCents, formatTxTime } from "@/lib/format";
 
@@ -36,7 +36,11 @@ export function InboxView() {
   const { refresh: refreshBadge } = useInboxCount();
   const [status, setStatus] = useState<Status>("loading");
   const [error, setError] = useState<string | null>(null);
-  const [data, setData] = useState<InboxResult | null>(null);
+  const [items, setItems] = useState<Transaction[]>([]);
+  const [total, setTotal] = useState(0);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const PAGE_SIZE = 20;
   const [categories, setCategories] = useState<CategoryWithCount[]>([]);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -50,8 +54,13 @@ export function InboxView() {
   const load = useCallback(async (silent = false) => {
     if (!silent) setStatus("loading");
     try {
-      const [inbox, cats] = await Promise.all([listInbox(), listCategories()]);
-      setData(inbox);
+      const [inbox, cats] = await Promise.all([
+        listInbox(1, PAGE_SIZE),
+        listCategories(),
+      ]);
+      setItems(inbox.items);
+      setTotal(inbox.total);
+      setCurrentPage(1);
       setCategories(cats);
       setSelectedId((prev) =>
         prev && inbox.items.some((item) => item.id === prev) ? prev : (inbox.items[0]?.id ?? null),
@@ -65,12 +74,27 @@ export function InboxView() {
     }
   }, []);
 
+  const loadMore = useCallback(async () => {
+    if (loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const nextPage = currentPage + 1;
+      const inbox = await listInbox(nextPage, PAGE_SIZE);
+      setItems((prev) => [...prev, ...inbox.items]);
+      setCurrentPage(nextPage);
+    } catch {
+      // 静默失败，保留已加载数据
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [currentPage, loadingMore]);
+
   useEffect(() => {
     void load();
   }, [load]);
 
   const selected: Transaction | null =
-    data?.items.find((item) => item.id === selectedId) ?? null;
+    items.find((item) => item.id === selectedId) ?? null;
 
   // 换选中项时重置右侧面板（成功提示保留，直到用户主动切换）
   useEffect(() => {
@@ -111,13 +135,18 @@ export function InboxView() {
     }
   }
 
-  const total = data?.total ?? 0;
+  const subtitleText =
+    total > 0
+      ? items.length < total
+        ? `${total} 笔待归类（已加载 ${items.length} 笔）`
+        : `${total} 笔待归类 · 归类后立即进入账本统计`
+      : "全部处理完了";
 
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
         title="待分类收件箱"
-        subtitle={total > 0 ? `${total} 笔待归类 · 归类后立即进入账本统计` : "全部处理完了"}
+        subtitle={subtitleText}
         action={
           <Button
             variant="ghost"
@@ -136,7 +165,13 @@ export function InboxView() {
         <Card>
           <CardHeader
             title="待分类"
-            hint={status === "ready" ? `${total} 笔` : undefined}
+            hint={
+              status === "ready"
+                ? items.length < total
+                  ? `${total} 笔（已加载 ${items.length}）`
+                  : `${total} 笔`
+                : undefined
+            }
             action={<Chip>按日期倒序</Chip>}
           />
 
@@ -174,7 +209,7 @@ export function InboxView() {
 
           {status === "ready" && total > 0 ? (
             <ul>
-              {data?.items.map((item) => {
+              {items.map((item) => {
                 const active = item.id === selectedId;
                 const isChecked = checked.includes(item.id);
                 const income = item.direction === "INCOME";
@@ -235,6 +270,14 @@ export function InboxView() {
                 );
               })}
             </ul>
+          ) : null}
+
+          {status === "ready" && items.length < total ? (
+            <div className="border-t border-line-soft px-3 py-2.5">
+              <Button variant="ghost" onClick={() => void loadMore()} className={cx(loadingMore && "pointer-events-none opacity-60")}>
+                {loadingMore ? "加载中…" : `加载更多（已加载 ${items.length} / ${total}）`}
+              </Button>
+            </div>
           ) : null}
         </Card>
 
@@ -347,7 +390,7 @@ export function InboxView() {
                 <span className="text-ink-3">已选 {checked.length} 笔</span>
                 <button
                   type="button"
-                  onClick={() => setChecked(checked.length === total ? [] : (data?.items.map((item) => item.id) ?? []))}
+                  onClick={() => setChecked(checked.length === total ? [] : (items.map((item) => item.id) ?? []))}
                   className="text-ink-2 underline decoration-dotted underline-offset-2"
                 >
                   {checked.length === total ? "取消全选" : "全选本页"}

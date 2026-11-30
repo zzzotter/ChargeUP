@@ -18,7 +18,6 @@ import type {
   ImportRecord,
   ImportReport,
   ImportSource,
-  InboxResult,
   LedgerFilters,
   MonthSummary,
   NewTransactionInput,
@@ -516,12 +515,21 @@ export function markAlertRead(id: string): AlertEvent {
 
 /* ------------------------------------------------------------------ 收件箱 */
 
-export function listInbox(): InboxResult {
-  const items = DB.filter(
+/** 对齐后端 GET /transactions/inbox：支持分页，返回 Page<Transaction> */
+export function listInbox(
+  page = 1,
+  pageSize = 100,
+): Page<Transaction> {
+  const all = DB.filter(
     // 转账没有消费分类，不进收件箱
     (tx) => tx.categoryId === null && tx.direction !== "TRANSFER" && !tx.deletedAt,
   ).sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
-  return { items, total: items.length };
+
+  const total = all.length;
+  const start = (Math.max(1, page) - 1) * Math.max(1, pageSize);
+  const items = all.slice(start, start + Math.max(1, pageSize));
+
+  return { items, page, pageSize, total };
 }
 
 export function batchClassify(input: BatchClassifyInput): BatchClassifyResult {

@@ -12,7 +12,6 @@ import type {
   ImportRecord,
   ImportReport,
   ImportSource,
-  InboxResult,
   MonthSummary,
   NewTransactionInput,
   Page,
@@ -283,8 +282,13 @@ export function testRule(name: string): Promise<RuleTestResult> {
 
 /* ------------------------------------------------------------------ 收件箱 */
 
-export function listInbox(): Promise<InboxResult> {
-  return request<InboxResult>("/transactions/inbox");
+/** 对齐后端 GET /transactions/inbox：返回分页对象 Page<Transaction> */
+export function listInbox(page = 1, pageSize = 100): Promise<Page<Transaction>> {
+  const params = new URLSearchParams({
+    page: String(page),
+    pageSize: String(pageSize),
+  });
+  return request<Page<Transaction>>(`/transactions/inbox?${params.toString()}`);
 }
 
 export function batchClassify(input: BatchClassifyInput): Promise<BatchClassifyResult> {
