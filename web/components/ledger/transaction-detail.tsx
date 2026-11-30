@@ -125,7 +125,7 @@ export function TransactionDetail({ id }: { id: string }) {
       refreshBadge();
     } catch (error) {
       if (error instanceof ApiError) {
-        const firstDetail = error.details?.[0];
+        const firstDetail = error.fieldErrors[0];
         setNotice({
           tone: "err",
           text: firstDetail ? `${firstDetail.reason}（${firstDetail.field}）` : error.message,

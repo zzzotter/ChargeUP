@@ -1,6 +1,7 @@
 import type {
   AlertEvent,
   ApiErrorBody,
+  BackendErrorDetails,
   BatchClassifyInput,
   BatchClassifyResult,
   Budget,
@@ -9,6 +10,8 @@ import type {
   CategorySuggestion,
   CategoryType,
   CategoryWithCount,
+  DevErrorDetails,
+  FieldError,
   ImportRecord,
   ImportReport,
   ImportSource,
@@ -32,22 +35,42 @@ const RAW_BASE = (process.env.NEXT_PUBLIC_API_BASE ?? "").trim();
 export const API_BASE = RAW_BASE ? RAW_BASE.replace(/\/+$/, "") : "/api/dev";
 export const USING_DEV_STUB = RAW_BASE === "";
 
+/** 将后端 FastAPI 或开发桩的 details 统一规范化为 FieldError[] */
+function normalizeDetails(raw: ApiErrorBody["details"]): FieldError[] {
+  if (!raw) return [];
+  // 后端 FastAPI 格式：{ request_id?, errors: [{ loc, type, msg }] }
+  if (!Array.isArray(raw)) {
+    const backend = raw as BackendErrorDetails;
+    return (backend.errors ?? []).map((err) => ({
+      field: Array.isArray(err.loc) ? err.loc.map(String).join(".") : String(err.loc ?? ""),
+      reason: err.msg,
+    }));
+  }
+  // 开发桩格式：Array<{ field, reason }>
+  return raw as DevErrorDetails;
+}
+
 export class ApiError extends Error {
   readonly code: string;
   readonly status: number;
+  /** 规范化后的逐字段错误列表（两端统一），直接用于组件渲染 */
+  readonly fieldErrors: FieldError[];
+  /** @deprecated 保留原始 details 向后兼容，新代码请用 fieldErrors */
   readonly details?: Array<{ field: string; reason: string }>;
 
   constructor(
     message: string,
     code: string,
     status: number,
-    details?: Array<{ field: string; reason: string }>,
+    rawDetails?: ApiErrorBody["details"],
   ) {
     super(message);
     this.name = "ApiError";
     this.code = code;
     this.status = status;
-    this.details = details;
+    this.fieldErrors = normalizeDetails(rawDetails);
+    // 向后兼容：旧代码访问 details?.[0] 也能工作（如果 dev stub 格式）
+    this.details = Array.isArray(rawDetails) ? rawDetails : this.fieldErrors;
   }
 }
 

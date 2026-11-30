@@ -178,10 +178,30 @@ export type BatchClassifyResult = {
   rule: CategoryRule | null;
 };
 
+/** 规范化后的单字段错误（两端统一） */
+export type FieldError = {
+  field: string;
+  reason: string;
+};
+
+/** 后端 422 的 details 对象（FastAPI 原生格式） */
+export type BackendErrorDetails = {
+  request_id?: string;
+  errors?: Array<{
+    loc: Array<string | number>;
+    type: string;
+    msg: string;
+  }>;
+};
+
+/** 前端开发桩的 details 数组 */
+export type DevErrorDetails = Array<{ field: string; reason: string }>;
+
 export type ApiErrorBody = {
   code: string;
   message: string;
-  details?: Array<{ field: string; reason: string }>;
+  /** 可能是对象（后端）或数组（开发桩）或 undefined */
+  details?: BackendErrorDetails | DevErrorDetails;
 };
 
 /* ------------------------------------------------------------ 账单导入（CSV） */

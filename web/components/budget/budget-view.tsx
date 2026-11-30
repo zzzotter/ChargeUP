@@ -123,7 +123,7 @@ export function BudgetView() {
       setNotice({ tone: "ok", text: "已保存，阈值立即生效（跨线会生成新的预警事件）" });
       await load(true);
     } catch (err) {
-      const detail = err instanceof ApiError ? err.details?.[0] : undefined;
+      const detail = err instanceof ApiError ? err.fieldErrors[0] : undefined;
       setNotice({
         tone: "err",
         text: detail ? `${detail.reason}（${detail.field}）` : err instanceof ApiError ? err.message : "保存失败",
