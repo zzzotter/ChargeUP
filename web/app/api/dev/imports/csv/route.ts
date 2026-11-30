@@ -26,9 +26,20 @@ export async function POST(request: Request) {
         { status: 422 },
       );
     }
-    if (!/\.csv$/i.test(file.name)) {
+    if (!/\.(csv|xlsx|xlsm)$/i.test(file.name)) {
       return NextResponse.json(
-        { code: "UNSUPPORTED_FILE", message: "只支持 .csv 文件（支付宝/微信导出的账单）" },
+        { code: "UNSUPPORTED_FILE", message: "只支持 .csv / .xlsx 文件（支付宝/微信导出的账单）" },
+        { status: 422 },
+      );
+    }
+
+    // 开发桩仅支持 CSV 文本解析；XLSX 需连接真实后端
+    if (/\.(xlsx|xlsm)$/i.test(file.name)) {
+      return NextResponse.json(
+        {
+          code: "DEV_STUB_LIMIT",
+          message: "开发模式暂不支持 .xlsx 文件解析，请将 NEXT_PUBLIC_API_BASE 指向真实后端后重试。",
+        },
         { status: 422 },
       );
     }

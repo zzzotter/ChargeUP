@@ -47,8 +47,8 @@ export function CsvImportView() {
 
   const upload = useCallback(
     async (file: File) => {
-      if (!/\.csv$/i.test(file.name)) {
-        setError("只支持 .csv 文件（支付宝/微信导出的账单）");
+      if (!/\.(csv|xlsx|xlsm)$/i.test(file.name)) {
+        setError("只支持 .csv / .xlsx 文件（支付宝/微信导出的账单）");
         return;
       }
       if (file.size > MAX_SIZE) {
@@ -119,9 +119,9 @@ export function CsvImportView() {
     <div className="flex flex-col gap-4">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-[15px] font-bold tracking-tight">CSV 账单导入</h1>
+          <h1 className="text-[15px] font-bold tracking-tight">账单导入</h1>
           <p className="mt-1 text-[11px] text-ink-3">
-            支付宝 / 微信导出文件 · 服务端解析、GBK 自动识别、按（来源 + 交易单号）幂等去重
+            支付宝 / 微信导出文件（CSV / XLSX）· 服务端解析、GBK 自动识别、按（来源 + 交易单号）幂等去重
           </p>
         </div>
         <Link
@@ -178,7 +178,7 @@ export function CsvImportView() {
           <CardHeader
             title="选择账单文件"
             hint="≤10MB；解析入库一次完成，重复单号自动跳过"
-            action={<Chip>CSV</Chip>}
+            action={<Chip>CSV / XLSX</Chip>}
           />
 
           <label
@@ -201,15 +201,15 @@ export function CsvImportView() {
           >
             <Upload size={18} className="text-ink-4" />
             <span className="text-[11px] font-semibold">
-              {busy === "uploading" ? "上传并解析中…" : "拖拽 CSV 到这里，或点击选择文件"}
+              {busy === "uploading" ? "上传并解析中…" : "拖拽 CSV / XLSX 到这里，或点击选择文件"}
             </span>
             <span className="text-[9.5px] text-ink-4">
-              支付宝（GBK，24 行表头）· 微信（UTF-8，16 行表头）
+              支付宝（CSV / GBK）· 微信（CSV / XLSX）
             </span>
             <input
               ref={inputRef}
               type="file"
-              accept=".csv,text/csv"
+              accept=".csv,.xlsx,.xlsm,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
               className="sr-only"
               onChange={(event) => {
                 const file = event.target.files?.[0];
