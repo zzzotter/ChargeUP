@@ -9,7 +9,7 @@ import { useInboxCount } from "@/components/inbox-count";
 import { ApiError, createTransaction, suggestCategory } from "@/lib/api/client";
 import type { CategorySuggestion, Transaction } from "@/lib/api/types";
 import { useCategories, nameOf } from "@/lib/categories";
-import { DEMO_TODAY } from "@/lib/dict";
+import { todayISO } from "@/lib/clock";
 import { formatCents, parseYuanToCents } from "@/lib/format";
 
 type Errors = { merchant?: string; amount?: string; date?: string };
@@ -29,7 +29,7 @@ export function QuickEntryForm() {
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [manualCategory, setManualCategory] = useState(false);
   const [direction, setDirection] = useState<"EXPENSE" | "INCOME">("EXPENSE");
-  const [date, setDate] = useState(DEMO_TODAY);
+  const [date, setDate] = useState(() => todayISO());
   const [time, setTime] = useState("");
   const [note, setNote] = useState("");
 
@@ -43,6 +43,8 @@ export function QuickEntryForm() {
     ? categoryId
     : (categoryId ?? suggestion?.categoryId ?? null);
   const cents = parseYuanToCents(amount);
+  // 日期上限取服务端时区的「今天」，每次渲染刷新（F-07）
+  const today = todayISO();
 
   // 分类建议：防抖 300ms，对应 GET /categories/suggest
   useEffect(() => {
@@ -79,7 +81,7 @@ export function QuickEntryForm() {
     if (cents === null) next.amount = "金额需为正数，最多两位小数";
     else if (cents === 0) next.amount = "金额需大于 0";
     if (!date) next.date = "请选择日期";
-    else if (date > DEMO_TODAY) next.date = `不能晚于今天（${DEMO_TODAY}）`;
+    else if (date > todayISO()) next.date = `不能晚于今天（${todayISO()}）`;
     setErrors(next);
     if (Object.keys(next).length > 0 || cents === null) return;
 
@@ -242,7 +244,7 @@ export function QuickEntryForm() {
             <span className="text-[9.5px] text-ink-3">日期</span>
             <input
               type="date"
-              max={DEMO_TODAY}
+              max={today}
               value={date}
               onChange={(event) => {
                 setDate(event.target.value);

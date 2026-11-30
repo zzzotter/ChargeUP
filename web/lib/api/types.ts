@@ -142,8 +142,10 @@ export type CategorySlice = {
   ratio: number;
 };
 
-/** 月度预算与双阈值（阈值是比例，0.8 = 80%） */
+/** 月度预算与双阈值（阈值是比例，0.8 = 80%；后端约束 0 < warn < alert ≤ 1） */
 export type Budget = {
+  /** "YYYY-MM"：这条预算归属的账期（后端 GET /budget 返回，PUT 时回传，避免跨月写错月） */
+  month: string;
   amount: number;
   warnThreshold: number;
   alertThreshold: number;

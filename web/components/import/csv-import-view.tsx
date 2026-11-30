@@ -108,7 +108,7 @@ export function CsvImportView() {
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = `导入失败行-${fileName.replace(/\.csv$/i, "")}.csv`;
+    anchor.download = `导入失败行-${fileName.replace(/\.(csv|xlsx|xlsm)$/i, "")}.csv`;
     anchor.click();
     URL.revokeObjectURL(url);
   }

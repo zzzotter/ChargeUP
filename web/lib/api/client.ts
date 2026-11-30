@@ -201,10 +201,16 @@ export async function listImports(
 
 /* -------------------------------------------------------------- 预算与预警 */
 
-export function getBudget(): Promise<Budget> {
-  return request<Budget>("/budget");
+/**
+ * 读取预算：不传 month 时后端按服务端当前月返回（未设置则回填默认值，不会 404）；
+ * 传 month 时若该月未设置预算，后端返回 404 —— 调用方需自行决定是否兜底。
+ */
+export function getBudget(month?: string): Promise<Budget> {
+  const query = month ? `?month=${encodeURIComponent(month)}` : "";
+  return request<Budget>(`/budget${query}`);
 }
 
+/** 保存预算：month 必传（取自 GET 返回的 month），避免跨月后写到错误的账期 */
 export function saveBudget(input: Partial<Budget>): Promise<Budget> {
   return request<Budget>("/budget", { method: "PUT", body: JSON.stringify(input) });
 }

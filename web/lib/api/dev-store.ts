@@ -431,51 +431,74 @@ export function testRule(name: string): RuleTestResult {
 
 /* ------------------------------------------------------------------ 预算与预警 */
 
-const DEFAULT_BUDGET: Budget = { amount: 420000, warnThreshold: 0.8, alertThreshold: 1 };
-let BUDGET: Budget = { ...DEFAULT_BUDGET };
+/**
+ * 预算按账期（YYYY-MM）分别存储，对齐后端 budgets.period 唯一约束（F-08）。
+ * 未设置的月份返回默认值，不抛 404（与后端「未传 month 时回填默认」口径一致）。
+ */
+const DEFAULT_BUDGET_AMOUNT = 420000;
+const DEFAULT_WARN = 0.8;
+const DEFAULT_ALERT = 1;
+const BUDGETS = new Map<string, Budget>();
 
 const ALERTS: AlertEvent[] = [];
 
-export function getBudget(): Budget {
-  return { ...BUDGET };
+function budgetFor(month: string): Budget {
+  return (
+    BUDGETS.get(month) ?? {
+      month,
+      amount: DEFAULT_BUDGET_AMOUNT,
+      warnThreshold: DEFAULT_WARN,
+      alertThreshold: DEFAULT_ALERT,
+    }
+  );
 }
 
-export function saveBudget(input: Partial<Budget>): Budget {
+export function getBudget(month: string): Budget {
+  return { ...budgetFor(month) };
+}
+
+/** 校验口径与后端 budgets._ratio_to_bps 一致：0 < 阈值 ≤ 1，且 warn < alert */
+export function saveBudget(input: Partial<Budget> & { month: string }): Budget {
+  const current = budgetFor(input.month);
   const next: Budget = {
-    amount: input.amount ?? BUDGET.amount,
-    warnThreshold: input.warnThreshold ?? BUDGET.warnThreshold,
-    alertThreshold: input.alertThreshold ?? BUDGET.alertThreshold,
+    month: input.month,
+    amount: input.amount ?? current.amount,
+    warnThreshold: input.warnThreshold ?? current.warnThreshold,
+    alertThreshold: input.alertThreshold ?? current.alertThreshold,
   };
 
   const details: Array<{ field: string; reason: string }> = [];
   if (!Number.isInteger(next.amount) || next.amount <= 0) {
     details.push({ field: "amount", reason: "预算需为大于 0 的整数「分」" });
   }
-  if (!(next.warnThreshold > 0) || next.warnThreshold >= 5) {
-    details.push({ field: "warnThreshold", reason: "预警线需在 1%–500% 之间" });
+  if (!(next.warnThreshold > 0) || next.warnThreshold > 1) {
+    details.push({ field: "warnThreshold", reason: "预警线需大于 0 且不超过 100%" });
   }
-  if (!(next.alertThreshold > next.warnThreshold)) {
+  if (!(next.alertThreshold > 0) || next.alertThreshold > 1) {
+    details.push({ field: "alertThreshold", reason: "告警线需大于 0 且不超过 100%" });
+  }
+  if (details.length === 0 && next.warnThreshold >= next.alertThreshold) {
     details.push({ field: "alertThreshold", reason: "告警线必须高于预警线" });
-  } else if (next.alertThreshold > 5) {
-    details.push({ field: "alertThreshold", reason: "告警线不能超过 500%" });
   }
   if (details.length > 0) {
     throw new StoreError(422, "VALIDATION_ERROR", "字段校验失败", details);
   }
 
-  BUDGET = next;
-  return { ...BUDGET };
+  BUDGETS.set(next.month, next);
+  return { ...next };
 }
 
 /** 跨阈值就生成事件；同一 period + level 只生成一条（§F-P0-06） */
 function evaluateBudget(month: string) {
-  if (!month || BUDGET.amount <= 0) return;
+  if (!month) return;
+  const config = budgetFor(month);
+  if (config.amount <= 0) return;
 
   const spent = monthExpense(month);
-  const ratio = spent / BUDGET.amount;
+  const ratio = spent / config.amount;
   const levels: Array<{ level: AlertLevel; threshold: number }> = [
-    { level: "WARN", threshold: BUDGET.warnThreshold },
-    { level: "ALERT", threshold: BUDGET.alertThreshold },
+    { level: "WARN", threshold: config.warnThreshold },
+    { level: "ALERT", threshold: config.alertThreshold },
   ];
 
   for (const { level, threshold } of levels) {
@@ -487,7 +510,7 @@ function evaluateBudget(month: string) {
       period: month,
       threshold,
       actual: spent,
-      budget: BUDGET.amount,
+      budget: config.amount,
       createdAt: new Date().toISOString(),
       read: false,
     });

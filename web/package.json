@@ -4,8 +4,14 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
-    "start": "next start"
+    "dev:webpack": "next dev --webpack",
+    "build": "next build --webpack",
+    "build:turbo": "next build",
+    "start": "next start",
+    "lint": "node scripts/lint.mjs",
+    "typecheck": "tsc --noEmit --incremental false",
+    "test": "node --test --experimental-test-isolation=none --disable-warning=MODULE_TYPELESS_PACKAGE_JSON \"tests/*.test.ts\"",
+    "check": "npm run typecheck && node scripts/lint.mjs && npm run test"
   },
   "dependencies": {
     "lucide-react": "^1.80.0",

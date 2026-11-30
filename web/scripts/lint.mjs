@@ -1,0 +1,120 @@
+#!/usr/bin/env node
+/**
+ * 零依赖的「契约守卫」静态检查（`pnpm lint`）。
+ *
+ * 作用：把已经修复的契约缺陷固化成规则，防止回归。相比通用 ESLint，
+ * 它只检查与 §7 冻结契约强相关的几条硬约束，不需要额外安装依赖。
+ *
+ * 规则：
+ *  1. 禁止硬编码演示日期（CURRENT_MONTH / DEMO_TODAY）—— F-07
+ *  2. 禁止 `details?.[0]` 取字段错误，必须用 ApiError.fieldErrors —— F-04
+ *  3. 禁止只接受 .csv 的扩展名校验（微信导出是 .xlsx）—— F-05
+ *  4. 禁止两阶段导入残留（commitCsvImport / imports/csv/commit）—— F-01
+ *  5. 禁止 spinner 动画（设计基线要求 skeleton shimmer）—— AC-F-03
+ *
+ * 用法：node scripts/lint.mjs [--quiet]
+ * 退出码：0 通过；1 发现违规。
+ */
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const SCAN_DIRS = ["app", "components", "lib"];
+const EXTENSIONS = new Set([".ts", ".tsx"]);
+const SKIP_DIRS = new Set(["node_modules", ".next", "dist", "coverage"]);
+
+const RULES = [
+  {
+    id: "no-demo-clock",
+    message: "禁止硬编码演示日期：请用 @/lib/clock 的 todayISO() / currentMonth()（F-07）",
+    test: (line) => /\b(DEMO_TODAY|CURRENT_MONTH)\b/.test(line),
+  },
+  {
+    id: "no-details-index",
+    message: "禁止用 details?.[0] 取字段错误：请用 ApiError.fieldErrors（F-04）",
+    test: (line) => /\.details\s*\?\.\s*\[0\]/.test(line),
+  },
+  {
+    id: "no-csv-only",
+    message: "禁止只接受 .csv：微信账单导出为 .xlsx（F-05）",
+    test: (line) => /\\\.csv\$/i.test(line),
+  },
+  {
+    id: "no-two-phase-import",
+    message: "禁止两阶段导入残留：/imports/csv 上传即入库，无 commit 端点（F-01）",
+    test: (line) => /(commitCsvImport|csv\/commit)/.test(line),
+  },
+  {
+    id: "no-spinner",
+    message: "禁止 spinner 动画：加载态统一用 skeleton shimmer（AC-F-03）",
+    test: (line) => /animate-spin/.test(line),
+  },
+];
+
+function* walk(dir) {
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (SKIP_DIRS.has(entry.name)) continue;
+    if (entry.name.startsWith(".")) continue;
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      yield* walk(full);
+    } else if (EXTENSIONS.has(entry.name.slice(entry.name.lastIndexOf(".")))) {
+      yield full;
+    }
+  }
+}
+
+/** 注释行不参与契约检查（说明性文字里出现旧常量名是正常的） */
+function isCommentLine(line) {
+  const trimmed = line.trim();
+  return (
+    trimmed.startsWith("//") ||
+    trimmed.startsWith("/*") ||
+    trimmed.startsWith("*") ||
+    trimmed.startsWith("{/*")
+  );
+}
+
+const violations = [];
+let scanned = 0;
+
+for (const dir of SCAN_DIRS) {
+  for (const file of walk(join(ROOT, dir))) {
+    scanned += 1;
+    const source = readFileSync(file, "utf8");
+    const lines = source.split(/\r?\n/);
+    lines.forEach((line, index) => {
+      if (isCommentLine(line)) return;
+      for (const rule of RULES) {
+        if (rule.test(line)) {
+          violations.push({
+            file: relative(ROOT, file).replace(/\\/g, "/"),
+            line: index + 1,
+            rule: rule.id,
+            message: rule.message,
+            text: line.trim(),
+          });
+        }
+      }
+    });
+  }
+}
+
+if (violations.length > 0) {
+  console.error(`✖ 契约守卫发现 ${violations.length} 处违规（已扫描 ${scanned} 个文件）：\n`);
+  for (const item of violations) {
+    console.error(`  ${item.file}:${item.line}  [${item.rule}]`);
+    console.error(`    ${item.message}`);
+    console.error(`    > ${item.text}\n`);
+  }
+  process.exit(1);
+}
+
+console.log(`✔ 契约守卫通过（${scanned} 个文件，${RULES.length} 条规则）`);

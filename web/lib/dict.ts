@@ -28,6 +28,6 @@ export function categoryName(id: string | null): string | null {
   return CATEGORIES.find((item) => item.id === id)?.name ?? null;
 }
 
-/** 本地演示的「今天」，第 5 天之后由服务端时钟决定 */
-export const DEMO_TODAY = "2026-11-26";
-export const CURRENT_MONTH = "2026-11";
+// 注意：这里不再提供硬编码的 DEMO_TODAY / CURRENT_MONTH（F-07）。
+// 「今天 / 本月」统一从 `@/lib/clock` 的 todayISO() / currentMonth() 获取，
+// 避免跨月、跨日后与后端当前月错位。

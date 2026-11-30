@@ -17,7 +17,7 @@ import {
 } from "@/components/ui";
 import { ApiError, getBudget, getMonthSummary, listAlerts, markAlertRead, saveBudget } from "@/lib/api/client";
 import type { AlertEvent, Budget, MonthSummary } from "@/lib/api/types";
-import { CURRENT_MONTH, DEMO_TODAY } from "@/lib/dict";
+import { currentMonth, todayISO } from "@/lib/clock";
 import { formatCents, parseYuanToCents } from "@/lib/format";
 
 type Status = "loading" | "ready" | "error";
@@ -38,7 +38,8 @@ function daysLeftInMonth(month: string, today: string): number {
 }
 
 export function BudgetView() {
-  const month = CURRENT_MONTH;
+  // 账期以服务端返回的 budget.month 为准，这里只是首屏占位（F-07/F-08）
+  const [month, setMonth] = useState(() => currentMonth());
   const [status, setStatus] = useState<Status>("loading");
   const [error, setError] = useState<string | null>(null);
   const [budget, setBudget] = useState<Budget | null>(null);
@@ -63,11 +64,14 @@ export function BudgetView() {
     async (silent = false) => {
       if (!silent) setStatus("loading");
       try {
-        const [config, nextSummary, page] = await Promise.all([
-          getBudget(),
-          getMonthSummary(month),
-          listAlerts({ month, pageSize: 20 }),
+        // 先取预算：响应带回服务端认定的账期，统计与预警都以该月为准，
+        // 避免前端本地时钟与后端当前月不一致时读写错月（F-07/F-08）。
+        const config = await getBudget();
+        const [nextSummary, page] = await Promise.all([
+          getMonthSummary(config.month),
+          listAlerts({ month: config.month, pageSize: 20 }),
         ]);
+        setMonth(config.month);
         setBudget(config);
         setSummary(nextSummary);
         setAlerts(page.items);
@@ -79,7 +83,7 @@ export function BudgetView() {
         setError(err instanceof ApiError ? err.message : "加载失败");
       }
     },
-    [month, hydrate],
+    [hydrate],
   );
 
   useEffect(() => {
@@ -90,7 +94,7 @@ export function BudgetView() {
   const budgetAmount = budget?.amount ?? 0;
   const ratio = budgetAmount > 0 ? spent / budgetAmount : 0;
   const remaining = Math.max(0, budgetAmount - spent);
-  const dailyAvailable = remaining / daysLeftInMonth(month, DEMO_TODAY);
+  const dailyAvailable = remaining / daysLeftInMonth(month, todayISO());
   const warnValue = budget?.warnThreshold ?? 0.8;
   const alertValue = budget?.alertThreshold ?? 1;
   const barTone = ratio >= alertValue ? "bg-alert" : ratio >= warnValue ? "bg-warn" : "bg-mint";
@@ -102,9 +106,20 @@ export function BudgetView() {
     if (cents === null || cents === 0) next.amount = "预算需为大于 0 的数字";
     const warnNum = Number(warn);
     const alertNum = Number(alert);
+
+    // 与后端一致：0 < 阈值 ≤ 100%（F-08）；不再放宽到 500%
     if (!Number.isFinite(warnNum) || warnNum <= 0) next.warn = "预警线需大于 0";
-    if (!Number.isFinite(alertNum)) next.alert = "告警线需为数字";
-    if (Number.isFinite(warnNum) && Number.isFinite(alertNum) && alertNum <= warnNum) {
+    else if (warnNum > 100) next.warn = "预警线不能超过 100%";
+    if (!Number.isFinite(alertNum) || alertNum <= 0) next.alert = "告警线需大于 0";
+    else if (alertNum > 100) next.alert = "告警线不能超过 100%";
+
+    if (
+      !next.warn &&
+      !next.alert &&
+      Number.isFinite(warnNum) &&
+      Number.isFinite(alertNum) &&
+      alertNum <= warnNum
+    ) {
       next.alert = "告警线必须高于预警线";
     }
     setErrors(next);
@@ -114,13 +129,16 @@ export function BudgetView() {
     setNotice(null);
     try {
       const saved = await saveBudget({
+        // 显式回传账期，避免跨月后写到后端当前月（F-08）
+        month,
         amount: cents,
         warnThreshold: warnNum / 100,
         alertThreshold: alertNum / 100,
       });
+      setMonth(saved.month);
       setBudget(saved);
       hydrate(saved);
-      setNotice({ tone: "ok", text: "已保存，阈值立即生效（跨线会生成新的预警事件）" });
+      setNotice({ tone: "ok", text: `已保存 ${saved.month} 的预算，阈值立即生效（跨线会生成新的预警事件）` });
       await load(true);
     } catch (err) {
       const detail = err instanceof ApiError ? err.fieldErrors[0] : undefined;
@@ -263,7 +281,7 @@ export function BudgetView() {
                     className={fieldClass(errors.warn)}
                   />
                   <span className={cx("text-[9px]", errors.warn ? "text-alert-ink" : "text-ink-4")}>
-                    {errors.warn ?? "默认 80%，跨线产生一条 WARN 事件"}
+                    {errors.warn ?? "取值 1–100%，默认 80%；跨线产生一条 WARN 事件"}
                   </span>
                 </label>
 
@@ -276,7 +294,7 @@ export function BudgetView() {
                     className={fieldClass(errors.alert)}
                   />
                   <span className={cx("text-[9px]", errors.alert ? "text-alert-ink" : "text-ink-4")}>
-                    {errors.alert ?? "默认 100%，跨线产生一条 ALERT 事件"}
+                    {errors.alert ?? "取值 1–100%，默认 100%；跨线产生一条 ALERT 事件"}
                   </span>
                 </label>
               </div>
@@ -396,7 +414,7 @@ export function BudgetView() {
                     <dd className="nums font-semibold">{formatCents(remaining)}</dd>
                   </div>
                   <div className="flex items-center justify-between">
-                    <dt className="text-ink-4">剩余 {daysLeftInMonth(month, DEMO_TODAY)} 天日均</dt>
+                    <dt className="text-ink-4">剩余 {daysLeftInMonth(month, todayISO())} 天日均</dt>
                     <dd className="nums font-semibold">{formatCents(Math.round(dailyAvailable))}</dd>
                   </div>
                   <div className="flex items-center justify-between">

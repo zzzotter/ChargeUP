@@ -8,7 +8,7 @@ import { TransactionTable, type LoadStatus } from "@/components/ledger/transacti
 import { ButtonLink, Card, CardHeader, DevNote, Divider, PageHeader } from "@/components/ui";
 import { ApiError, getMonthSummary, listTransactions, USING_DEV_STUB } from "@/lib/api/client";
 import type { LedgerFilters, MonthSummary, TxDirection, TxPage, TxSource } from "@/lib/api/types";
-import { CURRENT_MONTH } from "@/lib/dict";
+import { currentMonth } from "@/lib/clock";
 import { formatCents } from "@/lib/format";
 
 const PAGE_SIZE = 10;
@@ -26,7 +26,7 @@ export function LedgerView() {
   const sourceParam = searchParams.get("source") as (TxSource | "ALL") | null;
   const directionParam = searchParams.get("direction") as (TxDirection | "ALL") | null;
   const filters: LedgerFilters = {
-    month: monthParam === ALL_MONTHS ? "" : (monthParam ?? CURRENT_MONTH),
+    month: monthParam === ALL_MONTHS ? "" : (monthParam ?? currentMonth()),
     source: sourceParam && VALID_SOURCES.includes(sourceParam) ? sourceParam : "ALL",
     categoryId: searchParams.get("category") ?? "ALL",
     keyword: searchParams.get("q") ?? "",

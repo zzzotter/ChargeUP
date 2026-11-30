@@ -36,7 +36,7 @@ import type {
   Transaction,
   TrendPoint,
 } from "@/lib/api/types";
-import { CURRENT_MONTH } from "@/lib/dict";
+import { currentMonth } from "@/lib/clock";
 import { nameOf, useCategories } from "@/lib/categories";
 import { formatCents, formatTxTime } from "@/lib/format";
 
@@ -46,7 +46,7 @@ const RECENT_LIMIT = 5;
 export function DashboardView() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const month = searchParams.get("month") ?? CURRENT_MONTH;
+  const month = searchParams.get("month") ?? currentMonth();
 
   const [status, setStatus] = useState<Status>("loading");
   const [error, setError] = useState<string | null>(null);
