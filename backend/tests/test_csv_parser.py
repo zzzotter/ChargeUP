@@ -63,7 +63,9 @@ def test_broken_rows_are_rejected_without_crashing():
     result = parse_csv(BROKEN_CSV.read_bytes(), tzinfo=TZ)
 
     assert len(result.rows) == 1
-    assert result.skipped_lines == 1
+    # skippedHeaderRows 只统计表头前的说明行；本例表头即第 1 行
+    assert result.skipped_lines == 0
+    assert result.total_rows == 5
     statuses = [issue.status for issue in result.issues]
     assert statuses.count(ImportRowStatus.MISSING_EXTERNAL_ID) == 2
     assert ImportRowStatus.INVALID_AMOUNT in statuses
@@ -156,3 +158,68 @@ def test_legacy_xls_is_rejected_with_hint():
     assert result.rows == ()
     assert result.issues[0].status is ImportRowStatus.MISSING_HEADER
     assert ".xls" in result.issues[0].detail
+
+
+# ---------------------------------------------------------------- D-01 / D-02
+
+
+def test_explicit_direction_wins_over_transfer_keywords():
+    """D-02：收/支显式值优先；只有收/支为「/」时才用交易类型兜底。"""
+    content = (
+        "交易时间,交易类型,交易对方,商品,收/支,金额(元),交易单号\n"
+        "2026-11-01 10:00:00,转账,张三,转账,收入,1500.00,T1\n"
+        "2026-11-02 10:00:00,其他,闲鱼,闲鱼转账,支出,15.00,T2\n"
+    ).encode()
+    result = parse_csv(content, tzinfo=TZ)
+    assert [row.direction for row in result.rows] == [Direction.INCOME, Direction.EXPENSE]
+
+
+def test_zero_money_recharge_is_transfer():
+    """D-01：微信「零钱充值」收/支为「/」，应按内部资金流动判 TRANSFER。"""
+    content = (
+        "交易时间,交易类型,交易对方,商品,收/支,金额(元),交易单号\n"
+        "2026-11-03 10:00:00,零钱充值,/,/,/,500.00,T3\n"
+    ).encode()
+    result = parse_csv(content, tzinfo=TZ)
+    assert result.rows[0].direction is Direction.TRANSFER
+
+
+# --------------------------------------------------------------------- D-04
+
+
+def test_single_bad_byte_only_rejects_its_row():
+    """D-04：GBK 账单出现单个非法字节时，其余正常流水仍应入库。"""
+    text = (
+        "交易时间,交易类型,交易对方,商品,收/支,金额(元),交易单号\n"
+        "2026-11-02 09:15:00,商户消费,星巴克,拿铁,支出,32.50,T1\n"
+        "2026-11-03 09:15:00,商户消费,京东,数据线,支出,49.00,T2\n"
+    )
+    content = text.encode("gb18030").replace(b"T1", b"T1\x80", 1)
+    result = parse_csv(content, tzinfo=TZ)
+
+    assert len(result.rows) == 1
+    assert result.rejected_total == 1
+    assert result.issues[0].status is ImportRowStatus.GARBLED_ROW
+
+
+# --------------------------------------------------------------------- D-06
+
+
+def test_formula_injection_prefix_is_escaped():
+    """D-06：= + - @ 开头的商户/备注前置单引号，避免被表格软件当公式执行。"""
+    content = (
+        "交易时间,交易类型,交易对方,商品,收/支,金额(元),交易单号\n"
+        "2026-11-02 09:15:00,商户消费,=cmd|' /c calc'!A1,@SUM(A1),支出,32.50,T1\n"
+    ).encode()
+    result = parse_csv(content, tzinfo=TZ)
+    assert result.rows[0].merchant.startswith("'=")
+    assert result.rows[0].note.startswith("'@")
+
+
+# --------------------------------------------------------------------- D-09
+
+
+def test_skipped_header_rows_counts_leading_explanations():
+    """D-09：表头前的说明行计入 skippedHeaderRows（支付宝样本为 23 行）。"""
+    result = parse_csv(ALIPAY_CSV.read_bytes(), tzinfo=TZ)
+    assert result.skipped_lines == 23

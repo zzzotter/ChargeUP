@@ -1,11 +1,14 @@
-# ledger-guard OpenAPI 草案（第 5 天交付）
-# 由 FastAPI 应用自动导出（app.main:app -> app.openapi()），与后端实现同源。
-# 重新生成：在 backend 目录执行
+# 由 FastAPI 自动生成，请勿手改。
+# 重新生成（在 backend/ 目录）：
 #   python -c "import yaml; from app.main import app; s = app.openapi(); s['servers'] = [{'url': 'http://127.0.0.1:8000', 'description': '本地开发'}]; open('../api/openapi.yaml', 'w', encoding='utf-8').write(yaml.safe_dump(s, allow_unicode=True, sort_keys=False, width=120))"
 openapi: 3.1.0
 info:
   title: ledger-guard API
-  description: 'ledger-guard 智能记账与消费干预系统 —— 后端 API（P0 + 设置，对齐前端《页面清单》§7 契约）。
+  description: '
+
+    ledger-guard 智能记账与消费干预系统 —— 后端 API（P0 + P1 物品档案 + P2 购买意图 + 设置，
+
+    对齐前端《页面清单》§7 契约）。
 
 
     约定：
@@ -24,7 +27,9 @@ info:
 
     - 错误统一 `{code, message, details}`；重复资源 409 `DUPLICATE_RESOURCE`，参数校验 422 `VALIDATION_ERROR`。
 
-    - 设置环境变量 `API_TOKEN` 后，除 `/health*` 外的接口都需要 `Authorization: Bearer <token>`。'
+    - 设置环境变量 `API_TOKEN` 后，除 `/health*` 外的接口都需要 `Authorization: Bearer <token>`。
+
+    '
   version: 0.1.0
 paths:
   /api/v1/health:
@@ -1082,6 +1087,442 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/wardrobe-items:
+    get:
+      tags:
+      - 物品档案
+      summary: 物品列表
+      operationId: list_items_api_v1_wardrobe_items_get
+      security:
+      - ApiToken: []
+      parameters:
+      - name: q
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 255
+          - type: 'null'
+          title: Q
+      - name: categoryId
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Categoryid
+      - name: sort
+        in: query
+        required: false
+        schema:
+          type: string
+          description: purchasedAt|dailyCost|category，- 前缀降序
+          default: -purchasedAt
+          title: Sort
+        description: purchasedAt|dailyCost|category，- 前缀降序
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+          title: Page
+      - name: pageSize
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100
+          minimum: 1
+          default: 20
+          title: Pagesize
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Page_WardrobeItemRead_'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      tags:
+      - 物品档案
+      summary: 新增物品
+      operationId: create_item_api_v1_wardrobe_items_post
+      security:
+      - ApiToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WardrobeItemCreateRequest'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WardrobeItemRead'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/wardrobe-items/{item_id}:
+    get:
+      tags:
+      - 物品档案
+      summary: 物品详情（含日均成本与时间线）
+      operationId: get_item_api_v1_wardrobe_items__item_id__get
+      security:
+      - ApiToken: []
+      parameters:
+      - name: item_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Item Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WardrobeItemRead'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    patch:
+      tags:
+      - 物品档案
+      summary: 编辑物品
+      operationId: update_item_api_v1_wardrobe_items__item_id__patch
+      security:
+      - ApiToken: []
+      parameters:
+      - name: item_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Item Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WardrobeItemUpdateRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WardrobeItemRead'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      tags:
+      - 物品档案
+      summary: 移入回收（软删除）
+      operationId: delete_item_api_v1_wardrobe_items__item_id__delete
+      security:
+      - ApiToken: []
+      parameters:
+      - name: item_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Item Id
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/purchase-intents:
+    get:
+      tags:
+      - 购买意图
+      summary: 意图列表
+      operationId: list_intents_api_v1_purchase_intents_get
+      security:
+      - ApiToken: []
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: CREATED|COOLING_DOWN|DECIDED
+          title: Status
+        description: CREATED|COOLING_DOWN|DECIDED
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+          title: Page
+      - name: pageSize
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100
+          minimum: 1
+          default: 20
+          title: Pagesize
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Page_PurchaseIntentRead_'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      tags:
+      - 购买意图
+      summary: 新增购买意图
+      operationId: create_intent_api_v1_purchase_intents_post
+      security:
+      - ApiToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PurchaseIntentCreateRequest'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseIntentRead'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/purchase-intents/{intent_id}:
+    get:
+      tags:
+      - 购买意图
+      summary: 意图详情
+      operationId: get_intent_api_v1_purchase_intents__intent_id__get
+      security:
+      - ApiToken: []
+      parameters:
+      - name: intent_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Intent Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseIntentRead'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/purchase-intents/{intent_id}/cooling:
+    post:
+      tags:
+      - 购买意图
+      summary: 进入 48 小时冷静期
+      description: W14 流程需要：CREATED -> COOLING_DOWN；契约表未单列该端点，此处补齐闭环。
+      operationId: start_cooling_api_v1_purchase_intents__intent_id__cooling_post
+      security:
+      - ApiToken: []
+      parameters:
+      - name: intent_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Intent Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseIntentRead'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/purchase-intents/{intent_id}/similar:
+    post:
+      tags:
+      - 购买意图
+      summary: 相似物品粗筛
+      operationId: similar_items_api_v1_purchase_intents__intent_id__similar_post
+      security:
+      - ApiToken: []
+      parameters:
+      - name: intent_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Intent Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SimilarItemRead'
+                title: Response Similar Items Api V1 Purchase Intents  Intent Id  Similar Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/purchase-intents/{intent_id}/persuasion:
+    post:
+      tags:
+      - 购买意图
+      summary: AI 劝阻（8 秒超时降级）
+      operationId: persuade_api_v1_purchase_intents__intent_id__persuasion_post
+      security:
+      - ApiToken: []
+      parameters:
+      - name: intent_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Intent Id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              anyOf:
+              - $ref: '#/components/schemas/PersuasionRequest'
+              - type: 'null'
+              title: Payload
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersuasionRead'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/purchase-intents/{intent_id}/decision:
+    post:
+      tags:
+      - 购买意图
+      summary: 冷静期决策（买下/放弃/一次性延期）
+      operationId: decide_api_v1_purchase_intents__intent_id__decision_post
+      security:
+      - ApiToken: []
+      parameters:
+      - name: intent_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Intent Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecisionRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseIntentRead'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/purchase-intents/{intent_id}/defer:
+    post:
+      tags:
+      - 购买意图
+      summary: 延期 48 小时（仅一次）
+      operationId: defer_api_v1_purchase_intents__intent_id__defer_post
+      security:
+      - ApiToken: []
+      parameters:
+      - name: intent_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Intent Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseIntentRead'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/settings:
     get:
       tags:
@@ -1474,6 +1915,19 @@ components:
           title: Isactive
       type: object
       title: CategoryUpdateRequest
+    DecisionRequest:
+      properties:
+        decision:
+          type: string
+          enum:
+          - BOUGHT
+          - ABANDONED
+          - DEFERRED
+          title: Decision
+      type: object
+      required:
+      - decision
+      title: DecisionRequest
     Direction:
       type: string
       enum:
@@ -1722,6 +2176,29 @@ components:
       - pageSize
       - total
       title: Page[ImportRecordRead]
+    Page_PurchaseIntentRead_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/PurchaseIntentRead'
+          type: array
+          title: Items
+        page:
+          type: integer
+          title: Page
+        pageSize:
+          type: integer
+          title: Pagesize
+        total:
+          type: integer
+          title: Total
+      type: object
+      required:
+      - items
+      - page
+      - pageSize
+      - total
+      title: Page[PurchaseIntentRead]
     Page_TransactionRead_:
       properties:
         items:
@@ -1745,6 +2222,29 @@ components:
       - pageSize
       - total
       title: Page[TransactionRead]
+    Page_WardrobeItemRead_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/WardrobeItemRead'
+          type: array
+          title: Items
+        page:
+          type: integer
+          title: Page
+        pageSize:
+          type: integer
+          title: Pagesize
+        total:
+          type: integer
+          title: Total
+      type: object
+      required:
+      - items
+      - page
+      - pageSize
+      - total
+      title: Page[WardrobeItemRead]
     Persona:
       type: string
       enum:
@@ -1753,6 +2253,140 @@ components:
       - RATIONAL
       title: Persona
       description: AI 劝动人设（P2 使用，设置页先持久化）。
+    PersuasionRead:
+      properties:
+        text:
+          type: string
+          title: Text
+        degraded:
+          type: boolean
+          title: Degraded
+        workHours:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Workhours
+      type: object
+      required:
+      - text
+      - degraded
+      - workHours
+      title: PersuasionRead
+    PersuasionRequest:
+      properties:
+        persona:
+          anyOf:
+          - $ref: '#/components/schemas/Persona'
+          - type: 'null'
+      type: object
+      title: PersuasionRequest
+    PurchaseIntentCreateRequest:
+      properties:
+        itemName:
+          type: string
+          maxLength: 255
+          minLength: 1
+          title: Itemname
+        price:
+          type: integer
+          maximum: 1000000000000.0
+          exclusiveMinimum: 0.0
+          title: Price
+          description: 价格（整数分）
+        imageUrl:
+          anyOf:
+          - type: string
+            maxLength: 1024
+          - type: 'null'
+          title: Imageurl
+        link:
+          anyOf:
+          - type: string
+            maxLength: 1024
+          - type: 'null'
+          title: Link
+        reason:
+          anyOf:
+          - type: string
+            maxLength: 2000
+          - type: 'null'
+          title: Reason
+      type: object
+      required:
+      - itemName
+      - price
+      title: PurchaseIntentCreateRequest
+    PurchaseIntentRead:
+      properties:
+        id:
+          type: string
+          title: Id
+        itemName:
+          type: string
+          title: Itemname
+        price:
+          type: integer
+          title: Price
+        imageUrl:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Imageurl
+        link:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Link
+        reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reason
+        status:
+          type: string
+          title: Status
+        coolingEndsAt:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Coolingendsat
+        decision:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Decision
+        deferredOnce:
+          type: boolean
+          title: Deferredonce
+        createdAt:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Createdat
+        remainingSeconds:
+          type: integer
+          title: Remainingseconds
+        expired:
+          type: boolean
+          title: Expired
+      type: object
+      required:
+      - id
+      - itemName
+      - price
+      - imageUrl
+      - link
+      - reason
+      - status
+      - coolingEndsAt
+      - decision
+      - deferredOnce
+      - createdAt
+      - remainingSeconds
+      - expired
+      title: PurchaseIntentRead
     ReclassifyRequest:
       properties:
         transactionIds:
@@ -2046,6 +2680,38 @@ components:
           - type: 'null'
       type: object
       title: SettingsUpdateRequest
+    SimilarItemRead:
+      properties:
+        itemId:
+          type: string
+          title: Itemid
+        name:
+          type: string
+          title: Name
+        similarity:
+          type: number
+          title: Similarity
+        dailyCost:
+          type: integer
+          title: Dailycost
+        purchasedAt:
+          type: string
+          format: date-time
+          title: Purchasedat
+        categoryId:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Categoryid
+      type: object
+      required:
+      - itemId
+      - name
+      - similarity
+      - dailyCost
+      - purchasedAt
+      - categoryId
+      title: SimilarItemRead
     Source:
       type: string
       enum:
@@ -2075,6 +2741,9 @@ components:
         uncategorizedCount:
           type: integer
           title: Uncategorizedcount
+        netBalance:
+          type: integer
+          title: Netbalance
         uncategorized:
           type: integer
           title: Uncategorized
@@ -2089,6 +2758,7 @@ components:
       - excludedRefundCount
       - excludedTransferCount
       - uncategorizedCount
+      - netBalance
       - uncategorized
       - duplicate
       title: StatsSummaryRead
@@ -2145,7 +2815,7 @@ components:
           maximum: 1000000000000.0
           exclusiveMinimum: 0.0
           title: Amount
-          description: 金额（整数分）
+          description: 金额（整数分，仅接受 JSON integer）
         direction:
           type: string
           enum:
@@ -2326,6 +2996,191 @@ components:
       - msg
       - type
       title: ValidationError
+    WardrobeItemCreateRequest:
+      properties:
+        name:
+          type: string
+          maxLength: 255
+          minLength: 1
+          title: Name
+        price:
+          type: integer
+          maximum: 1000000000000.0
+          minimum: 0.0
+          title: Price
+          description: 购入价格（整数分）
+        purchasedAt:
+          type: string
+          format: date-time
+          title: Purchasedat
+        categoryId:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Categoryid
+        firstWornAt:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Firstwornat
+        imageHash:
+          anyOf:
+          - type: string
+            maxLength: 128
+          - type: 'null'
+          title: Imagehash
+        imageUrl:
+          anyOf:
+          - type: string
+            maxLength: 1024
+          - type: 'null'
+          title: Imageurl
+      type: object
+      required:
+      - name
+      - price
+      - purchasedAt
+      title: WardrobeItemCreateRequest
+    WardrobeItemRead:
+      properties:
+        id:
+          type: string
+          title: Id
+        name:
+          type: string
+          title: Name
+        price:
+          type: integer
+          title: Price
+        purchasedAt:
+          type: string
+          format: date-time
+          title: Purchasedat
+        firstWornAt:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Firstwornat
+        imageHash:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Imagehash
+        imageUrl:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Imageurl
+        categoryId:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Categoryid
+        dailyCost:
+          type: integer
+          title: Dailycost
+          description: 日均成本（整数分，四舍五入）
+        daysSince:
+          type: integer
+          title: Dayssince
+          description: 已穿天数，未填写首次穿着日期时为 1
+        wornTimeline:
+          items:
+            $ref: '#/components/schemas/WardrobeTimelineRead'
+          type: array
+          title: Worntimeline
+        deletedAt:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Deletedat
+      type: object
+      required:
+      - id
+      - name
+      - price
+      - purchasedAt
+      - firstWornAt
+      - imageHash
+      - imageUrl
+      - categoryId
+      - dailyCost
+      - daysSince
+      - wornTimeline
+      - deletedAt
+      title: WardrobeItemRead
+    WardrobeItemUpdateRequest:
+      properties:
+        name:
+          anyOf:
+          - type: string
+            maxLength: 255
+            minLength: 1
+          - type: 'null'
+          title: Name
+        price:
+          anyOf:
+          - type: integer
+            maximum: 1000000000000.0
+            minimum: 0.0
+          - type: 'null'
+          title: Price
+        purchasedAt:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Purchasedat
+        categoryId:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Categoryid
+        clearCategory:
+          type: boolean
+          title: Clearcategory
+          default: false
+        firstWornAt:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Firstwornat
+        clearFirstWorn:
+          type: boolean
+          title: Clearfirstworn
+          default: false
+        imageHash:
+          anyOf:
+          - type: string
+            maxLength: 128
+          - type: 'null'
+          title: Imagehash
+        imageUrl:
+          anyOf:
+          - type: string
+            maxLength: 1024
+          - type: 'null'
+          title: Imageurl
+      type: object
+      title: WardrobeItemUpdateRequest
+    WardrobeTimelineRead:
+      properties:
+        at:
+          type: string
+          format: date-time
+          title: At
+        label:
+          type: string
+          title: Label
+      type: object
+      required:
+      - at
+      - label
+      title: WardrobeTimelineRead
   securitySchemes:
     ApiToken:
       type: http
@@ -2346,10 +3201,14 @@ tags:
   description: 月度预算与 warn/alert 双阈值
 - name: 预警
   description: 预警事件流与已读标记
+- name: 物品档案
+  description: P1 物品 CRUD、日均成本与图片哈希复用
+- name: 购买意图
+  description: P2 冷静期状态机、决策、相似度与 AI 劝阻
 - name: 设置
   description: 时薪、人设与模块开关
 - name: 系统
   description: 健康检查（免鉴权）
 servers:
 - url: http://127.0.0.1:8000
-  description: 本地开发（uvicorn 默认端口）
+  description: 本地开发

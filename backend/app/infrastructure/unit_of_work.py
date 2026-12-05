@@ -11,9 +11,11 @@ from app.infrastructure.repositories import (
     SqlAlchemyBudgetRepository,
     SqlAlchemyCategoryRepository,
     SqlAlchemyImportRecordRepository,
+    SqlAlchemyPurchaseIntentRepository,
     SqlAlchemyRuleRepository,
     SqlAlchemySettingsRepository,
     SqlAlchemyTransactionRepository,
+    SqlAlchemyWardrobeRepository,
 )
 
 
@@ -28,6 +30,8 @@ class SqlAlchemyUnitOfWork:
         self.budget_events: SqlAlchemyBudgetEventRepository
         self.imports: SqlAlchemyImportRecordRepository
         self.settings: SqlAlchemySettingsRepository
+        self.wardrobe: SqlAlchemyWardrobeRepository
+        self.intents: SqlAlchemyPurchaseIntentRepository
 
     def __enter__(self) -> SqlAlchemyUnitOfWork:
         self._session = self._session_factory()
@@ -38,6 +42,8 @@ class SqlAlchemyUnitOfWork:
         self.budget_events = SqlAlchemyBudgetEventRepository(self._session)
         self.imports = SqlAlchemyImportRecordRepository(self._session)
         self.settings = SqlAlchemySettingsRepository(self._session)
+        self.wardrobe = SqlAlchemyWardrobeRepository(self._session)
+        self.intents = SqlAlchemyPurchaseIntentRepository(self._session)
         return self
 
     def __exit__(

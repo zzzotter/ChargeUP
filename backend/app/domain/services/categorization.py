@@ -28,8 +28,8 @@ class MatchRule:
 
     @property
     def weight(self) -> tuple[int, int, int]:
-        """排序键：用户规则优先 -> priority 降序 -> 关键词更长者优先。"""
-        return (1 if self.is_builtin else 0, -self.priority, -len(normalize_text(self.keyword)))
+        """排序键：用户规则优先 -> priority 升序（数值小者优先） -> 关键词更长者优先。"""
+        return (1 if self.is_builtin else 0, self.priority, -len(normalize_text(self.keyword)))
 
 
 def match_category(merchant: str | None, rules: Sequence[MatchRule]) -> int | None:

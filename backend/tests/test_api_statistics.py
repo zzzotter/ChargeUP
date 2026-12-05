@@ -26,6 +26,8 @@ def test_summary_excludes_transfer_and_refund(api_client):
     assert summary["excludedRefundCount"] == 2
     assert summary["excludedTransferCount"] == 1
     assert summary["uncategorizedCount"] == 1
+    # D-10：收入 - 支出
+    assert summary["netBalance"] == summary["totalIncome"] - summary["totalExpense"]
 
 
 def test_category_stats(api_client):

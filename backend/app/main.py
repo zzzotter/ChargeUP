@@ -22,8 +22,10 @@ from app.interfaces.api.routers import (
     category_rules,
     health,
     imports,
+    purchase_intents,
     stats,
     transactions,
+    wardrobe,
 )
 from app.interfaces.api.routers import (
     settings as settings_router,
@@ -39,12 +41,15 @@ TAGS_METADATA = [
     {"name": "统计", "description": "仪表盘概要、月度趋势与分类分布"},
     {"name": "预算", "description": "月度预算与 warn/alert 双阈值"},
     {"name": "预警", "description": "预警事件流与已读标记"},
+    {"name": "物品档案", "description": "P1 物品 CRUD、日均成本与图片哈希复用"},
+    {"name": "购买意图", "description": "P2 冷静期状态机、决策、相似度与 AI 劝阻"},
     {"name": "设置", "description": "时薪、人设与模块开关"},
     {"name": "系统", "description": "健康检查（免鉴权）"},
 ]
 
 DESCRIPTION = """
-ledger-guard 智能记账与消费干预系统 —— 后端 API（P0 + 设置，对齐前端《页面清单》§7 契约）。
+ledger-guard 智能记账与消费干预系统 —— 后端 API（P0 + P1 物品档案 + P2 购买意图 + 设置，
+对齐前端《页面清单》§7 契约）。
 
 约定：
 - 前缀 `/api/v1`，请求/响应字段一律 lowerCamelCase。
@@ -65,6 +70,8 @@ _PROTECTED_ROUTERS = (
     stats,
     budget,
     alerts,
+    wardrobe,
+    purchase_intents,
     settings_router,
 )
 

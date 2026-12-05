@@ -38,7 +38,7 @@ export const USING_DEV_STUB = RAW_BASE === "";
 /** 将后端 FastAPI 或开发桩的 details 统一规范化为 FieldError[] */
 function normalizeDetails(raw: ApiErrorBody["details"]): FieldError[] {
   if (!raw) return [];
-  // 后端 FastAPI 格式：{ request_id?, errors: [{ loc, type, msg }] }
+  // 后端 FastAPI 格式：{ requestId?, errors: [{ loc, type, msg }] }
   if (!Array.isArray(raw)) {
     const backend = raw as BackendErrorDetails;
     return (backend.errors ?? []).map((err) => ({

@@ -53,6 +53,11 @@ class Settings:
     api_token: str | None = None
     # None = 自动：未配置令牌时开启，配置令牌时关闭；显式布尔值则强制生效
     docs_enabled: bool | None = None
+    # P2 购买意图 AI 劝阻：密钥只留在服务端，响应中永不回显
+    deepseek_api_key: str | None = None
+    deepseek_base_url: str = "https://api.deepseek.com"
+    deepseek_model: str = "deepseek-chat"
+    ai_timeout_seconds: int = 8
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -78,4 +83,8 @@ class Settings:
             api_token=token or None,
             # 启用令牌时默认关闭文档，避免 /docs、/openapi.json 匿名暴露字段与示例
             docs_enabled=_env_bool("DOCS_ENABLED", not token),
+            deepseek_api_key=os.getenv("DEEPSEEK_API_KEY", "").strip() or None,
+            deepseek_base_url=os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/"),
+            deepseek_model=os.getenv("DEEPSEEK_MODEL", "deepseek-chat"),
+            ai_timeout_seconds=_env_int("AI_TIMEOUT_SECONDS", 8),
         )

@@ -88,6 +88,7 @@ class StatisticsService:
             excluded_refund_count=report.refund_excluded_count,
             excluded_transfer_count=report.transfer_count,
             uncategorized_count=int(uncategorized),
+            net_balance_cents=report.income_cents - report.expense_cents,
         )
 
     def trend(self, months: int = 6, end_period: str | None = None) -> list[MonthlyTrendPoint]:

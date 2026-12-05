@@ -69,3 +69,10 @@ def test_existing_explicit_link_is_respected():
     refund.refund_of_transaction_id = 1
     pairs = detect_refund_pairs([expense, refund])
     assert [(p.original_id, p.refund_id) for p in pairs] == [(1, 2)]
+
+
+def test_unrelated_merchant_refund_hint_does_not_pair():
+    """D-03：商户不可对应时，仅凭「退款」字样不得吞掉无关支出。"""
+    expense = make(1, 1000, Direction.EXPENSE, days=0, merchant="咖啡")
+    income = make(2, 1000, Direction.INCOME, days=1, merchant="工资-退款")
+    assert detect_refund_pairs([expense, income]) == []

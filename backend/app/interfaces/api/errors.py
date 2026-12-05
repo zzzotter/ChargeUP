@@ -39,6 +39,7 @@ _VALIDATION_MESSAGES = {
     "string_too_short": "长度不足",
     "string_too_long": "长度超出上限",
     "string_type": "必须为字符串",
+    "string_pattern_mismatch": "格式不正确",
     "value_error": "取值不合法",
     "literal_error": "取值不在允许范围",
     "enum": "取值不在允许范围",
@@ -86,7 +87,7 @@ def _error_body(
     request_id: str,
     details: dict | None = None,
 ) -> dict:
-    payload = {"request_id": request_id}
+    payload = {"requestId": request_id}
     if details:
         payload.update(details)
     return {"code": code, "message": message, "details": payload}
@@ -94,6 +95,7 @@ def _error_body(
 
 def _translate_validation_error(error: dict) -> dict:
     message = str(error.get("msg") or "")
+    loc = list(error.get("loc") or ())
     for prefix in ("Value error, ", "Assertion failed, "):
         if message.startswith(prefix):
             message = message[len(prefix) :]
@@ -105,12 +107,16 @@ def _translate_validation_error(error: dict) -> dict:
             message = f"长度不能少于 {ctx['min_length']} 个字符"
         elif error_type in ("too_long", "string_too_long") and ctx.get("max_length") is not None:
             message = f"长度不能超过 {ctx['max_length']} 个字符"
+        elif error_type == "string_pattern_mismatch":
+            # 不把正则原文暴露给最终用户；已知字段给出业务化描述
+            field = str(loc[-1]) if loc else ""
+            message = "月份格式应为 YYYY-MM" if field == "month" else "格式不正确"
         elif error_type in ("list_too_short", "list_too_long"):
             message = _VALIDATION_MESSAGES[error_type]
         else:
             message = _VALIDATION_MESSAGES.get(error_type, message)
     return {
-        "loc": list(error.get("loc") or ()),
+        "loc": loc,
         "type": error.get("type"),
         "msg": message,
     }

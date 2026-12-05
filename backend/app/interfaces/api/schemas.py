@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import datetime, tzinfo
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
 from app.application.dto import (
@@ -20,8 +20,12 @@ from app.application.dto import (
     CategorySuggestion,
     CategoryView,
     ImportReportData,
+    PersuasionResult,
+    PurchaseIntentView,
     RuleTestResult,
+    SimilarItemView,
     StatsSummaryData,
+    WardrobeItemView,
 )
 from app.domain.entities import Budget, BudgetEvent, CategoryRule, ImportRecord, Transaction
 from app.domain.enums import (
@@ -64,16 +68,27 @@ TransactionInputDirection = Literal["EXPENSE", "INCOME"]
 
 class TransactionInput(ApiModel):
     merchant: str = Field(min_length=1, max_length=255)
-    amount: int = Field(gt=0, le=MAX_AMOUNT_CENTS, description="金额（整数分）")
+    amount: int = Field(
+        strict=True, gt=0, le=MAX_AMOUNT_CENTS, description="金额（整数分，仅接受 JSON integer）"
+    )
     direction: TransactionInputDirection
     occurred_at: datetime
     category_id: int | None = None
     note: str | None = Field(default=None, max_length=1000)
 
+    @field_validator("merchant")
+    @classmethod
+    def _merchant_not_blank(cls, value: str) -> str:
+        # 纯空白在 min_length 校验下仍会通过，必须在归一化后再判定一次
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("商户名称不能为空")
+        return normalized
+
 
 class TransactionUpdateRequest(ApiModel):
     merchant: str | None = Field(default=None, max_length=255)
-    amount: int | None = Field(default=None, gt=0, le=MAX_AMOUNT_CENTS)
+    amount: int | None = Field(default=None, strict=True, gt=0, le=MAX_AMOUNT_CENTS)
     direction: Direction | None = None
     occurred_at: datetime | None = None
     note: str | None = Field(default=None, max_length=1000)
@@ -140,7 +155,7 @@ class BatchClassifyRead(ApiModel):
 class ScreenshotRowInput(ApiModel):
     client_id: str | None = None
     merchant: str = Field(default="", max_length=255)
-    amount: int = Field(gt=0, le=MAX_AMOUNT_CENTS)
+    amount: int = Field(strict=True, gt=0, le=MAX_AMOUNT_CENTS)
     direction: TransactionInputDirection = "EXPENSE"
     occurred_at: datetime
     category_id: int | None = None
@@ -166,7 +181,7 @@ class ScreenshotCandidatesRead(ApiModel):
 
 class DuplicateProbeRequest(ApiModel):
     merchant: str = Field(default="", max_length=255)
-    amount: int = Field(gt=0, le=MAX_AMOUNT_CENTS)
+    amount: int = Field(strict=True, gt=0, le=MAX_AMOUNT_CENTS)
     occurred_at: datetime
 
 
@@ -324,6 +339,8 @@ class StatsSummaryRead(ApiModel):
     excluded_refund_count: int
     excluded_transfer_count: int
     uncategorized_count: int
+    # 净结余 = 收入 - 支出（整数分）
+    net_balance: int
     # 前端 MonthSummary 字段
     uncategorized: int
     duplicate: int
@@ -346,7 +363,9 @@ class CategoryStatRead(ApiModel):
 
 class BudgetUpsertRequest(ApiModel):
     month: str | None = Field(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
-    amount: int = Field(gt=0, le=MAX_AMOUNT_CENTS, description="月度预算（整数分）")
+    amount: int = Field(
+        strict=True, gt=0, le=MAX_AMOUNT_CENTS, description="月度预算（整数分）"
+    )
     warn_threshold: float | None = Field(default=None, gt=0, le=1)
     alert_threshold: float | None = Field(default=None, gt=0, le=1)
 
@@ -396,13 +415,130 @@ class SettingsRead(ApiModel):
 
 
 class SettingsUpdateRequest(ApiModel):
-    hourly_rate: int | None = Field(default=None, ge=0, le=MAX_AMOUNT_CENTS)
+    hourly_rate: int | None = Field(default=None, strict=True, ge=0, le=MAX_AMOUNT_CENTS)
     persona: Persona | None = None
     modules: ModulesUpdate | None = None
 
     @property
     def sets_hourly_rate(self) -> bool:
         return "hourly_rate" in self.model_fields_set or "hourlyRate" in self.model_fields_set
+
+
+# --------------------------------------------------------------------- P1 物品档案
+
+
+class WardrobeItemCreateRequest(ApiModel):
+    name: str = Field(min_length=1, max_length=255)
+    price: int = Field(strict=True, ge=0, le=MAX_AMOUNT_CENTS, description="购入价格（整数分）")
+    purchased_at: datetime
+    category_id: int | None = None
+    first_worn_at: datetime | None = None
+    image_hash: str | None = Field(default=None, max_length=128)
+    image_url: str | None = Field(default=None, max_length=1024)
+
+
+class WardrobeItemUpdateRequest(ApiModel):
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    price: int | None = Field(default=None, strict=True, ge=0, le=MAX_AMOUNT_CENTS)
+    purchased_at: datetime | None = None
+    category_id: int | None = None
+    clear_category: bool = False
+    first_worn_at: datetime | None = None
+    clear_first_worn: bool = False
+    image_hash: str | None = Field(default=None, max_length=128)
+    image_url: str | None = Field(default=None, max_length=1024)
+
+    @property
+    def clears_category(self) -> bool:
+        return bool(self.clear_category) or (
+            "category_id" in self.model_fields_set and self.category_id is None
+        )
+
+    @property
+    def clears_first_worn(self) -> bool:
+        return bool(self.clear_first_worn) or (
+            "first_worn_at" in self.model_fields_set and self.first_worn_at is None
+        )
+
+    @model_validator(mode="after")
+    def _check_exclusive(self) -> WardrobeItemUpdateRequest:
+        # 同一次 PATCH 中「设置」与「清空」互斥，避免用户传入的值被静默丢弃
+        if self.first_worn_at is not None and self.clear_first_worn:
+            raise ValueError("firstWornAt 与 clearFirstWorn 互斥，只能提供一个")
+        if self.category_id is not None and self.clear_category:
+            raise ValueError("categoryId 与 clearCategory 互斥，只能提供一个")
+        return self
+
+
+class WardrobeTimelineRead(ApiModel):
+    at: datetime
+    label: str
+
+
+class WardrobeItemRead(ApiModel):
+    id: str
+    name: str
+    price: int
+    purchased_at: datetime
+    first_worn_at: datetime | None
+    image_hash: str | None
+    image_url: str | None
+    category_id: str | None
+    daily_cost: int = Field(description="日均成本（整数分，四舍五入）")
+    days_since: int = Field(description="已穿天数，未填写首次穿着日期时为 1")
+    worn_timeline: list[WardrobeTimelineRead]
+    deleted_at: datetime | None
+
+
+# --------------------------------------------------------------------- P2 购买意图
+
+
+class PurchaseIntentCreateRequest(ApiModel):
+    item_name: str = Field(min_length=1, max_length=255)
+    price: int = Field(strict=True, gt=0, le=MAX_AMOUNT_CENTS, description="价格（整数分）")
+    image_url: str | None = Field(default=None, max_length=1024)
+    link: str | None = Field(default=None, max_length=1024)
+    reason: str | None = Field(default=None, max_length=2000)
+
+
+class PurchaseIntentRead(ApiModel):
+    id: str
+    item_name: str
+    price: int
+    image_url: str | None
+    link: str | None
+    reason: str | None
+    status: str
+    cooling_ends_at: datetime | None
+    decision: str | None
+    deferred_once: bool
+    created_at: datetime | None
+    # 倒计时辅助字段，便于列表页直接展示
+    remaining_seconds: int
+    expired: bool
+
+
+class DecisionRequest(ApiModel):
+    decision: Literal["BOUGHT", "ABANDONED", "DEFERRED"]
+
+
+class PersuasionRequest(ApiModel):
+    persona: Persona | None = None
+
+
+class PersuasionRead(ApiModel):
+    text: str
+    degraded: bool
+    work_hours: float | None
+
+
+class SimilarItemRead(ApiModel):
+    item_id: str
+    name: str
+    similarity: float
+    daily_cost: int
+    purchased_at: datetime
+    category_id: str | None
 
 
 # --------------------------------------------------------------------- 映射
@@ -567,6 +703,7 @@ def stats_summary_to_read(data: StatsSummaryData) -> StatsSummaryRead:
         excluded_refund_count=data.excluded_refund_count,
         excluded_transfer_count=data.excluded_transfer_count,
         uncategorized_count=data.uncategorized_count,
+        net_balance=data.net_balance_cents,
         uncategorized=data.uncategorized_count,
         duplicate=data.duplicate_count,
     )
@@ -591,6 +728,65 @@ def alert_to_read(event: BudgetEvent, tz: tzinfo, budget_cents: int = 0) -> Aler
         created_at=event.created_at.astimezone(tz),
         read=event.read,
         budget=budget_cents,
+    )
+
+
+def wardrobe_item_to_read(view: WardrobeItemView, tz: tzinfo) -> WardrobeItemRead:
+    item = view.item
+    return WardrobeItemRead(
+        id=str(item.id or 0),
+        name=item.name,
+        price=item.price_cents,
+        purchased_at=item.purchased_at.astimezone(tz),
+        first_worn_at=item.first_worn_at.astimezone(tz) if item.first_worn_at else None,
+        image_hash=item.image_hash,
+        image_url=item.image_url,
+        category_id=str(item.category_id) if item.category_id is not None else None,
+        daily_cost=view.daily_cost_cents,
+        days_since=view.days_since,
+        worn_timeline=[
+            WardrobeTimelineRead(at=event.at.astimezone(tz), label=event.label)
+            for event in view.timeline
+        ],
+        deleted_at=item.deleted_at.astimezone(tz) if item.deleted_at else None,
+    )
+
+
+def intent_to_read(view: PurchaseIntentView, tz: tzinfo) -> PurchaseIntentRead:
+    intent = view.intent
+    return PurchaseIntentRead(
+        id=str(intent.id or 0),
+        item_name=intent.item_name,
+        price=intent.price_cents,
+        image_url=intent.image_url,
+        link=intent.link,
+        reason=intent.reason,
+        status=intent.status.value,
+        cooling_ends_at=intent.cooling_ends_at.astimezone(tz) if intent.cooling_ends_at else None,
+        decision=intent.decision.value if intent.decision else None,
+        deferred_once=intent.deferred_once,
+        created_at=intent.created_at.astimezone(tz) if intent.created_at else None,
+        remaining_seconds=view.remaining_seconds,
+        expired=view.expired,
+    )
+
+
+def similar_item_to_read(view: SimilarItemView, tz: tzinfo) -> SimilarItemRead:
+    return SimilarItemRead(
+        item_id=str(view.item_id),
+        name=view.name,
+        similarity=view.similarity,
+        daily_cost=view.daily_cost_cents,
+        purchased_at=view.purchased_at.astimezone(tz),
+        category_id=str(view.category_id) if view.category_id is not None else None,
+    )
+
+
+def persuasion_to_read(result: PersuasionResult) -> PersuasionRead:
+    return PersuasionRead(
+        text=result.text,
+        degraded=result.degraded,
+        work_hours=result.work_hours,
     )
 
 

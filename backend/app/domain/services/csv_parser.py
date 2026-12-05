@@ -102,7 +102,11 @@ class ParseResult:
 
 
 def decode_csv(content: bytes) -> tuple[str, str]:
-    """解码字节流，返回 (文本, 实际编码)。"""
+    """解码字节流，返回 (文本, 实际编码)。
+
+    严格解码失败后退化为 gb18030(errors="replace")：国内账单以 GBK 系编码为主，
+    这样单个非法字节只会污染所在行（由逐行校验拒识），不会导致整单表头不可识别。
+    """
     if content.startswith(b"\xff\xfe") or content.startswith(b"\xfe\xff"):
         try:
             return content.decode("utf-16"), "utf-16"
@@ -115,6 +119,14 @@ def decode_csv(content: bytes) -> tuple[str, str]:
             continue
         if "\ufffd" not in text:
             return text, encoding
+    try:
+        tolerant = content.decode("gb18030", errors="replace")
+    except LookupError:  # pragma: no cover - gb18030 内置于 CPython
+        tolerant = ""
+    # 少量替换字符说明只有个别字节损坏，仍按 GBK 系账单处理；
+    # 大面积替换则更可能是 UTF-8 被误判，退回 UTF-8 容错。
+    if tolerant and tolerant.count("\ufffd") <= max(1, len(tolerant) // 200):
+        return tolerant, "gb18030(replace)"
     return content.decode("utf-8", errors="replace"), "utf-8(replace)"
 
 
@@ -148,6 +160,18 @@ def _cell(row: Sequence[str], index: int | None) -> str:
     if index is None or index >= len(row):
         return ""
     return " ".join(row[index].replace("\u3000", " ").split())
+
+
+# CSV 公式注入前缀（D-06）：落库前统一转义为纯文本，避免后续导出被表格软件执行
+_FORMULA_PREFIXES = ("=", "+", "-", "@")
+
+
+def sanitize_cell_text(value: str) -> str:
+    """把以 = + - @ 开头的文本前置单引号，保留原文可读性。"""
+    text = (value or "").strip()
+    if text and text[0] in _FORMULA_PREFIXES:
+        return f"'{text}"
+    return text
 
 
 def _add_issue(
@@ -184,14 +208,25 @@ def _parse_time(raw: str, tzinfo: ZoneInfo) -> datetime:
 
 
 def _parse_direction(raw: str, amount_cents: int, trade_type: str, description: str) -> Direction:
+    """方向判定优先级：收/支显式值 > 交易类型关键词 > 金额符号。
+
+    D-02：不能先看「转账」关键词，否则「收入」会被误判为 TRANSFER；
+    只有收/支为空或「/」时才用交易类型兜底。
+    """
     text = normalize_header(raw)
     context = normalize_header(f"{trade_type} {description}")
-    if "不计收支" in text or "转账" in context or "提现" in context:
+    if "不计收支" in text:
         return Direction.TRANSFER
     if "收入" in text or text in ("收", "收入"):
         return Direction.INCOME
     if "支出" in text or text in ("支", "支出"):
         return Direction.EXPENSE
+
+    # 收/支缺失或为「/」：按交易类型识别内部资金流动（D-01）
+    if any(keyword in context for keyword in ("零钱充值", "零钱提现", "账户存取")):
+        return Direction.TRANSFER
+    if "转账" in context or "提现" in context:
+        return Direction.TRANSFER
     if "退款" in context:
         return Direction.INCOME
     return Direction.EXPENSE if amount_cents >= 0 else Direction.INCOME
@@ -271,13 +306,11 @@ def _parse_rows(
 
     parsed: list[ParsedRow] = []
     issues: list[ParseIssue] = []
-    skipped = 0
     data_rows = 0
     rejected = 0
 
     for offset, row in enumerate(rows[header_index + 1 :], start=header_index + 2):
         if _is_noise_line(row):
-            skipped += 1
             continue
         data_rows += 1
         joined = ",".join(row)
@@ -323,9 +356,9 @@ def _parse_rows(
                 occurred_at=occurred_at,
                 amount_cents=abs(signed_cents),
                 direction=direction,
-                merchant=_cell(row, columns.get("merchant")),
+                merchant=sanitize_cell_text(_cell(row, columns.get("merchant"))),
                 external_id=external_id,
-                note=description,
+                note=sanitize_cell_text(description),
             )
         )
 
@@ -334,7 +367,9 @@ def _parse_rows(
         encoding=encoding,
         rows=tuple(parsed),
         issues=tuple(issues),
-        skipped_lines=skipped,
+        # D-09：skippedHeaderRows 只统计表头之前的说明行（支付宝 23、微信 17），
+        # 表头之后的空行/页脚另由 issues 或 total_rows 反映，避免口径混淆。
+        skipped_lines=header_index,
         header_fields=tuple(rows[header_index]),
         total_rows=data_rows,
         rejected_total=rejected,

@@ -94,10 +94,11 @@ def test_ordinary_income_is_not_treated_as_refund(api_client):
     assert summary["excludedRefundCount"] == 0
 
 
-def test_refund_keyword_allows_pairing_with_different_merchant():
+def test_refund_keyword_does_not_pair_unrelated_merchant():
+    """D-03：仅有「退款」字样但商户不可对应时，不得吞掉无关支出。"""
     expense = make_txn(1, 3250, Direction.EXPENSE, merchant="淘宝")
     refund = make_txn(2, 3250, Direction.INCOME, merchant="退款到账", days=2)
-    assert len(detect_refund_pairs([expense, refund])) == 1
+    assert detect_refund_pairs([expense, refund]) == []
 
 
 def test_empty_merchant_income_is_not_paired():
@@ -296,8 +297,8 @@ def test_unhandled_error_returns_json_with_request_id(client_factory):
     assert response.status_code == 500
     body = response.json()
     assert body["code"] == "INTERNAL_ERROR"
-    assert body["details"]["request_id"]
-    assert response.headers["X-Request-ID"] == body["details"]["request_id"]
+    assert body["details"]["requestId"]
+    assert response.headers["X-Request-ID"] == body["details"]["requestId"]
     assert "boom" not in body["message"]
 
 
@@ -305,7 +306,7 @@ def test_unknown_route_uses_unified_error_body(api_client):
     response = api_client.get(f"{BASE}/does-not-exist")
     assert response.status_code == 404
     assert response.json()["code"] == "NOT_FOUND"
-    assert response.json()["details"]["request_id"]
+    assert response.json()["details"]["requestId"]
 
 
 # --------------------------------------------------------- G8 互斥参数
@@ -391,4 +392,5 @@ def test_ready_check_reports_schema_and_tables(api_client):
     assert body["status"] == "ready"
     assert body["database"] == "ok"
     assert "schema_version" in body
-    assert "transactions" in body
+    # 就绪探针不泄露账本规模
+    assert "transactions" not in body

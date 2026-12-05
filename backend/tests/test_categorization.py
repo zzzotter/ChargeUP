@@ -19,12 +19,13 @@ def test_longer_keyword_wins_inside_same_tier():
     assert match_category("星巴克臻选上海烘焙工坊", rules) == 3
 
 
-def test_priority_wins_inside_same_tier():
+def test_smaller_priority_number_wins_inside_same_tier():
+    """D-05：priority 数值小者优先（与第 7 天集成用例一致）。"""
     rules = [
         MatchRule("咖啡", 1, is_builtin=False, priority=0),
         MatchRule("咖啡", 9, is_builtin=False, priority=5),
     ]
-    assert match_category("manner 咖啡", rules) == 9
+    assert match_category("manner 咖啡", rules) == 1
 
 
 def test_no_match_returns_none():

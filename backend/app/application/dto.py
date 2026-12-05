@@ -5,7 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from app.domain.entities import Category, CategoryRule, ImportFailure
+from app.domain.entities import (
+    Category,
+    CategoryRule,
+    ImportFailure,
+    PurchaseIntent,
+    WardrobeItem,
+)
 from app.domain.enums import CategorySource, Direction, Source
 
 # ------------------------------------------------------------------ 交易
@@ -142,6 +148,8 @@ class StatsSummaryData:
     uncategorized_count: int
     # 前端 MonthSummary 还要求 duplicate；当前后端未持久化重复标记，恒为 0
     duplicate_count: int = 0
+    # 净结余 = 收入 - 支出（D-10：仪表盘摘要直接提供，避免前端各处重复相减）
+    net_balance_cents: int = 0
 
 
 @dataclass(frozen=True)
@@ -183,3 +191,80 @@ class RuleTestResult:
     rule_id: int | None = None
     rule_keyword: str | None = None
     rule_source: CategorySource | None = None
+
+
+# ------------------------------------------------------------------ P1 物品档案
+
+
+@dataclass(frozen=True)
+class CreateWardrobeItemCommand:
+    name: str
+    price_cents: int
+    purchased_at: datetime
+    first_worn_at: datetime | None = None
+    category_id: int | None = None
+    image_hash: str | None = None
+    image_url: str | None = None
+
+
+@dataclass(frozen=True)
+class UpdateWardrobeItemCommand:
+    name: str | None = None
+    price_cents: int | None = None
+    purchased_at: datetime | None = None
+    first_worn_at: datetime | None = None
+    clear_first_worn: bool = False
+    category_id: int | None = None
+    clear_category: bool = False
+    image_hash: str | None = None
+    image_url: str | None = None
+
+
+@dataclass(frozen=True)
+class WardrobeTimelineEvent:
+    at: datetime
+    label: str
+
+
+@dataclass(frozen=True)
+class WardrobeItemView:
+    item: WardrobeItem
+    days_since: int
+    daily_cost_cents: int
+    timeline: tuple[WardrobeTimelineEvent, ...] = ()
+
+
+# ------------------------------------------------------------------ P2 购买意图
+
+
+@dataclass(frozen=True)
+class CreatePurchaseIntentCommand:
+    item_name: str
+    price_cents: int
+    image_url: str | None = None
+    link: str | None = None
+    reason: str | None = None
+
+
+@dataclass(frozen=True)
+class SimilarItemView:
+    item_id: int
+    name: str
+    similarity: float
+    daily_cost_cents: int
+    purchased_at: datetime
+    category_id: int | None = None
+
+
+@dataclass(frozen=True)
+class PersuasionResult:
+    text: str
+    degraded: bool
+    work_hours: float | None = None
+
+
+@dataclass(frozen=True)
+class PurchaseIntentView:
+    intent: PurchaseIntent
+    remaining_seconds: int
+    expired: bool

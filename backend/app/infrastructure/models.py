@@ -28,7 +28,11 @@ class Base(DeclarativeBase):
 
 class CategoryModel(Base):
     __tablename__ = "categories"
-    __table_args__ = (UniqueConstraint("name", name="uq_categories_name"),)
+    __table_args__ = (
+        UniqueConstraint("name", name="uq_categories_name"),
+        # SQLite 默认 rowid 复用已删除的最大 id；显式 AUTOINCREMENT 避免分类 id 被复用
+        {"sqlite_autoincrement": True},
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     name: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -151,6 +155,62 @@ class ImportRecordModel(Base):
     duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     failures: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class WardrobeItemModel(Base):
+    __tablename__ = "wardrobe_items"
+    __table_args__ = (
+        Index("ix_wardrobe_items_purchased_at", "purchased_at"),
+        Index("ix_wardrobe_items_image_hash", "image_hash"),
+        Index("ix_wardrobe_items_category_id", "category_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    price_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    purchased_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    first_worn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    category_id: Mapped[int | None] = mapped_column(
+        ForeignKey("categories.id", ondelete="SET NULL"), nullable=True
+    )
+    image_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    image_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class PurchaseIntentModel(Base):
+    __tablename__ = "purchase_intents"
+    __table_args__ = (
+        Index("ix_purchase_intents_status", "status"),
+        Index("ix_purchase_intents_cooling_ends_at", "cooling_ends_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    item_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    price_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    image_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    link: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="CREATED", server_default="CREATED"
+    )
+    cooling_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decision: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    deferred_once: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
 

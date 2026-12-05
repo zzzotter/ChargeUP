@@ -188,7 +188,7 @@ export type FieldError = {
 
 /** 后端 422 的 details 对象（FastAPI 原生格式） */
 export type BackendErrorDetails = {
-  request_id?: string;
+  requestId?: string;
   errors?: Array<{
     loc: Array<string | number>;
     type: string;

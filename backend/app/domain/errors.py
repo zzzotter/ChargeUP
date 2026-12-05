@@ -27,6 +27,20 @@ class ValidationError(DomainError):
     http_status = 422
 
 
+class ModuleDisabledError(DomainError):
+    """模块被用户关闭：入口隐藏，直接访问路由时返回 409（前端据此跳 403 页）。"""
+
+    code = "MODULE_DISABLED"
+    http_status = 409
+
+
+class InvalidStateTransition(DomainError):
+    """状态机非法流转（P2 购买意图）。"""
+
+    code = "INVALID_STATE_TRANSITION"
+    http_status = 409
+
+
 class NotFoundError(DomainError):
     code = "NOT_FOUND"
     http_status = 404

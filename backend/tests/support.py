@@ -31,13 +31,15 @@ def make_xlsx(rows: Iterable[Sequence[object]]) -> bytes:
 def wechat_xlsx_bytes() -> bytes:
     """模拟微信导出的账单：说明行 + 表头 + 数字金额 + 日期时间单元格。"""
 
-    def row(day, hour, minute, merchant, product, amount, txn_id, trade_type="商户消费"):
+    def row(
+        day, hour, minute, merchant, product, amount, txn_id, trade_type="商户消费", direction="支出"
+    ):
         return [
             datetime(2026, 11, day, hour, minute),
             trade_type,
             merchant,
             product,
-            "支出",
+            direction,
             amount,
             "零钱",
             "支付成功",
@@ -71,7 +73,7 @@ def wechat_xlsx_bytes() -> bytes:
             ],
             row(2, 9, 15, "星巴克", "拿铁", 32.5, "4200001234202611020000000001"),
             row(3, 12, 20, "京东", "数据线", 49, "4200001234202611030000000002"),
-            row(4, 8, 0, "李四", "转账备注", 200, "4200001234202611040000000003", "转账"),
+            row(4, 8, 0, "李四", "转账备注", 200, "4200001234202611040000000003", "转账", "/"),
             row(5, 19, 30, "美团", "外卖", 28.6, "4200001234202611050000000004"),
             ["以上为全部交易记录"],
         ]

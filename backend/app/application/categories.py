@@ -76,6 +76,8 @@ class CategoryService:
             category = uow.categories.get(category_id)
             if category is None:
                 raise NotFoundError(f"分类 {category_id} 不存在")
+            if category.is_builtin:
+                raise ConflictError("内置分类不可删除")
             references = uow.transactions.count_by_category(category_id)
             if references > 0:
                 raise ConflictError(

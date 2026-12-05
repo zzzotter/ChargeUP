@@ -19,10 +19,6 @@ from app.domain.services.categorization import normalize_text
 
 DEFAULT_REFUND_WINDOW = timedelta(days=7)
 
-# 退款语义关键词：用于在商户不一致时确认收入方确实是退款
-_REFUND_HINTS = ("退款", "退货", "退单", "退还", "退回", "refund", "reversal")
-
-
 @dataclass(frozen=True)
 class RefundPair:
     original_id: int
@@ -37,14 +33,13 @@ def _merchant_matches(left: Transaction, right: Transaction) -> bool:
     return left_name in right_name or right_name in left_name
 
 
-def _looks_like_refund(transaction: Transaction) -> bool:
-    text = normalize_text(f"{transaction.merchant} {transaction.note}")
-    return any(hint in text for hint in _REFUND_HINTS)
-
-
 def _is_auto_pairable(expense: Transaction, income: Transaction) -> bool:
-    """自动配对必须能证明「这是同一笔消费的退款」，否则不动统计。"""
-    return _merchant_matches(expense, income) or _looks_like_refund(income)
+    """自动配对必须同时满足金额相反 + 时间窗口内 + 商户可对应。
+
+    D-03：仅有「退款」字样但商户完全无关的收入不得吞掉支出，
+    这类记录应作为普通收入参与统计，必要时再人工确认。
+    """
+    return _merchant_matches(expense, income)
 
 
 def detect_refund_pairs(

@@ -7,13 +7,16 @@ from datetime import tzinfo
 
 from fastapi import Request
 
+from app.application.ai import AiConfig, PersuasionService
 from app.application.budgets import BudgetService
 from app.application.categories import CategoryService
 from app.application.imports import ImportService
+from app.application.intents import PurchaseIntentService
 from app.application.periods import resolve_timezone
 from app.application.settings import SettingsService
 from app.application.statistics import StatisticsService
 from app.application.transactions import TransactionService
+from app.application.wardrobe import WardrobeService
 from app.config import Settings
 from app.infrastructure.clock import SystemClock
 from app.infrastructure.db import Database
@@ -58,6 +61,21 @@ class Container:
         )
         self.categories = CategoryService(uow_factory)
         self.user_settings = SettingsService(uow_factory, self.clock)
+        self.wardrobe = WardrobeService(uow_factory, self.clock, self.tz)
+        self.intents = PurchaseIntentService(
+            uow_factory,
+            self.clock,
+            self.tz,
+            self.user_settings,
+            PersuasionService(
+                AiConfig(
+                    api_key=settings.deepseek_api_key,
+                    base_url=settings.deepseek_base_url,
+                    model=settings.deepseek_model,
+                    timeout_seconds=settings.ai_timeout_seconds,
+                )
+            ),
+        )
 
 
 def get_container(request: Request) -> Container:

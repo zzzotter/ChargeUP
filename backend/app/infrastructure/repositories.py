@@ -16,10 +16,21 @@ from app.domain.entities import (
     CategoryRule,
     ImportFailure,
     ImportRecord,
+    PurchaseIntent,
     Transaction,
     UserSettings,
+    WardrobeItem,
 )
-from app.domain.enums import AlertLevel, CategorySource, CategoryType, Direction, Persona, Source
+from app.domain.enums import (
+    AlertLevel,
+    CategorySource,
+    CategoryType,
+    Decision,
+    Direction,
+    IntentStatus,
+    Persona,
+    Source,
+)
 from app.domain.ports.repositories import TransactionFilter
 from app.domain.time import as_utc, now_utc
 from app.infrastructure.models import (
@@ -29,7 +40,9 @@ from app.infrastructure.models import (
     CategoryModel,
     CategoryRuleModel,
     ImportRecordModel,
+    PurchaseIntentModel,
     TransactionModel,
+    WardrobeItemModel,
 )
 
 _CHUNK = 500
@@ -153,6 +166,66 @@ def _to_user_settings(model: AppSettingsModel) -> UserSettings:
         module_feedback=model.module_feedback,
         updated_at=as_utc(model.updated_at) if model.updated_at else None,
     )
+
+
+def _to_wardrobe_item(model: WardrobeItemModel) -> WardrobeItem:
+    return WardrobeItem(
+        id=model.id,
+        name=model.name,
+        price_cents=model.price_cents,
+        purchased_at=as_utc(model.purchased_at),
+        first_worn_at=as_utc(model.first_worn_at) if model.first_worn_at else None,
+        category_id=model.category_id,
+        image_hash=model.image_hash,
+        image_url=model.image_url,
+        deleted_at=as_utc(model.deleted_at) if model.deleted_at else None,
+        created_at=as_utc(model.created_at) if model.created_at else None,
+        updated_at=as_utc(model.updated_at) if model.updated_at else None,
+    )
+
+
+def _apply_wardrobe_item(model: WardrobeItemModel, item: WardrobeItem) -> None:
+    model.name = item.name
+    model.price_cents = item.price_cents
+    model.purchased_at = item.purchased_at
+    model.first_worn_at = item.first_worn_at
+    model.category_id = item.category_id
+    model.image_hash = item.image_hash
+    model.image_url = item.image_url
+    model.deleted_at = item.deleted_at
+    if item.updated_at is not None:
+        model.updated_at = item.updated_at
+
+
+def _to_purchase_intent(model: PurchaseIntentModel) -> PurchaseIntent:
+    return PurchaseIntent(
+        id=model.id,
+        item_name=model.item_name,
+        price_cents=model.price_cents,
+        image_url=model.image_url,
+        link=model.link,
+        reason=model.reason,
+        status=IntentStatus(model.status),
+        cooling_ends_at=as_utc(model.cooling_ends_at) if model.cooling_ends_at else None,
+        decision=Decision(model.decision) if model.decision else None,
+        deferred_once=model.deferred_once,
+        created_at=as_utc(model.created_at) if model.created_at else None,
+        updated_at=as_utc(model.updated_at) if model.updated_at else None,
+    )
+
+
+def _apply_purchase_intent(model: PurchaseIntentModel, intent: PurchaseIntent) -> None:
+    model.item_name = intent.item_name
+    model.price_cents = intent.price_cents
+    model.image_url = intent.image_url
+    model.link = intent.link
+    model.reason = intent.reason
+    model.status = intent.status.value
+    model.cooling_ends_at = intent.cooling_ends_at
+    model.decision = intent.decision.value if intent.decision else None
+    model.deferred_once = intent.deferred_once
+    if intent.updated_at is not None:
+        model.updated_at = intent.updated_at
 
 
 class SqlAlchemyTransactionRepository:
@@ -378,7 +451,7 @@ class SqlAlchemyRuleRepository:
     def list(self) -> list[CategoryRule]:
         models = self._session.scalars(
             select(CategoryRuleModel).order_by(
-                CategoryRuleModel.is_builtin, CategoryRuleModel.priority.desc(), CategoryRuleModel.id
+                CategoryRuleModel.is_builtin, CategoryRuleModel.priority.asc(), CategoryRuleModel.id
             )
         ).all()
         return [_to_rule(model) for model in models]
@@ -606,6 +679,102 @@ class SqlAlchemyImportRecordRepository:
             .offset(offset)
         ).all()
         return [_to_import_record(model) for model in models], total
+
+
+class SqlAlchemyWardrobeRepository:
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def add(self, item: WardrobeItem) -> WardrobeItem:
+        model = WardrobeItemModel()
+        _apply_wardrobe_item(model, item)
+        self._session.add(model)
+        self._session.flush()
+        return _to_wardrobe_item(model)
+
+    def get(self, item_id: int, *, include_deleted: bool = False) -> WardrobeItem | None:
+        statement = select(WardrobeItemModel).where(WardrobeItemModel.id == item_id)
+        if not include_deleted:
+            statement = statement.where(WardrobeItemModel.deleted_at.is_(None))
+        model = self._session.scalar(statement)
+        return _to_wardrobe_item(model) if model else None
+
+    def update(self, item: WardrobeItem) -> WardrobeItem:
+        if item.id is None:
+            raise ValueError("更新物品必须带 id")
+        model = self._session.get(WardrobeItemModel, item.id)
+        if model is None:
+            raise ValueError(f"物品 {item.id} 不存在")
+        _apply_wardrobe_item(model, item)
+        self._session.flush()
+        return _to_wardrobe_item(model)
+
+    def list_all(self, *, include_deleted: bool = False) -> list[WardrobeItem]:
+        statement = select(WardrobeItemModel)
+        if not include_deleted:
+            statement = statement.where(WardrobeItemModel.deleted_at.is_(None))
+        models = self._session.scalars(
+            statement.order_by(WardrobeItemModel.purchased_at.desc(), WardrobeItemModel.id.desc())
+        ).all()
+        return [_to_wardrobe_item(model) for model in models]
+
+    def find_by_image_hash(self, image_hash: str) -> WardrobeItem | None:
+        model = self._session.scalar(
+            select(WardrobeItemModel)
+            .where(
+                WardrobeItemModel.image_hash == image_hash,
+                WardrobeItemModel.deleted_at.is_(None),
+            )
+            .order_by(WardrobeItemModel.id)
+        )
+        return _to_wardrobe_item(model) if model else None
+
+
+class SqlAlchemyPurchaseIntentRepository:
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def add(self, intent: PurchaseIntent) -> PurchaseIntent:
+        model = PurchaseIntentModel()
+        _apply_purchase_intent(model, intent)
+        self._session.add(model)
+        self._session.flush()
+        return _to_purchase_intent(model)
+
+    def get(self, intent_id: int) -> PurchaseIntent | None:
+        model = self._session.get(PurchaseIntentModel, intent_id)
+        return _to_purchase_intent(model) if model else None
+
+    def update(self, intent: PurchaseIntent) -> PurchaseIntent:
+        if intent.id is None:
+            raise ValueError("更新购买意图必须带 id")
+        model = self._session.get(PurchaseIntentModel, intent.id)
+        if model is None:
+            raise ValueError(f"购买意图 {intent.id} 不存在")
+        _apply_purchase_intent(model, intent)
+        self._session.flush()
+        return _to_purchase_intent(model)
+
+    def list(
+        self, *, status: IntentStatus | None = None, limit: int = 20, offset: int = 0
+    ) -> tuple[list[PurchaseIntent], int]:
+        conditions = []
+        if status is not None:
+            conditions.append(PurchaseIntentModel.status == status.value)
+        total = int(
+            self._session.scalar(
+                select(func.count(PurchaseIntentModel.id)).where(*conditions)
+            )
+            or 0
+        )
+        models = self._session.scalars(
+            select(PurchaseIntentModel)
+            .where(*conditions)
+            .order_by(PurchaseIntentModel.created_at.desc(), PurchaseIntentModel.id.desc())
+            .limit(limit)
+            .offset(offset)
+        ).all()
+        return [_to_purchase_intent(model) for model in models], total
 
 
 class SqlAlchemySettingsRepository:

@@ -30,7 +30,9 @@ const SAMPLES = [
 ];
 
 function csvCell(value: string | number): string {
-  const text = String(value ?? "");
+  let text = String(value ?? "");
+  // 防 CSV 公式注入：Excel 会把 = + - @ 及制表/回车开头的单元格当公式执行
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
   return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 

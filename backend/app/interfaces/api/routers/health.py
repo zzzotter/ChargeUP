@@ -42,7 +42,8 @@ def ready(container: Container = Depends(get_container)):
                 else None
             )
         with container.database.unit_of_work() as uow:
-            _, total = uow.transactions.search(TransactionFilter(limit=1))
+            # 仅验证关键表可读，不在匿名探针中回传账本规模
+            uow.transactions.search(TransactionFilter(limit=1))
     except SQLAlchemyError:
         # 就绪失败必须用 503，避免编排系统把异常实例当成可用
         return JSONResponse(
@@ -54,5 +55,4 @@ def ready(container: Container = Depends(get_container)):
         "status": "ready",
         "database": "ok",
         "schema_version": schema_version or "unmanaged",
-        "transactions": total,
     }

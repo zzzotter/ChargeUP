@@ -59,6 +59,12 @@ def test_invalid_amount_is_rejected(api_client):
     assert create(api_client, merchant="").status_code == 422
 
 
+def test_amount_must_be_strict_json_integer(api_client):
+    """D-07：浮点整数值与布尔值都不应被宽松转换成整数分。"""
+    assert create(api_client, amount=1000.0).status_code == 422
+    assert create(api_client, amount=True).status_code == 422
+
+
 def test_list_filters_and_pagination(api_client):
     create(api_client, merchant="星巴克", amount=3250, occurred_at="2026-11-20T12:00:00+08:00")
     create(api_client, merchant="京东", amount=4900, occurred_at="2026-11-21T12:00:00+08:00")

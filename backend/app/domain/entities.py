@@ -4,18 +4,20 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from app.domain.enums import (
     AlertLevel,
     BudgetState,
     CategorySource,
     CategoryType,
+    Decision,
     Direction,
+    IntentStatus,
     Persona,
     Source,
 )
-from app.domain.errors import ValidationError
+from app.domain.errors import InvalidStateTransition, ValidationError
 from app.domain.money import require_positive_cents
 from app.domain.time import as_utc, now_utc
 
@@ -268,3 +270,134 @@ class UserSettings:
             "intents": self.module_intents,
             "feedback": self.module_feedback,
         }
+
+
+@dataclass(slots=True)
+class WardrobeItem:
+    """消费档案中的物品（P1）。价格允许为 0，日均成本按 max(1, 天数) 兜底。"""
+
+    name: str
+    price_cents: int
+    purchased_at: datetime
+    first_worn_at: datetime | None = None
+    category_id: int | None = None
+    image_hash: str | None = None
+    image_url: str | None = None
+    id: int | None = None
+    deleted_at: datetime | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+    def __post_init__(self) -> None:
+        self.name = (self.name or "").strip()
+        if not self.name:
+            raise ValidationError("物品名称不能为空")
+        if len(self.name) > 255:
+            raise ValidationError("物品名称过长")
+        self.price_cents = require_positive_cents(self.price_cents)
+        self.purchased_at = as_utc(self.purchased_at)
+        if self.first_worn_at is not None:
+            self.first_worn_at = as_utc(self.first_worn_at)
+            if self.first_worn_at < self.purchased_at:
+                raise ValidationError("首次穿着日期不能早于购入日期")
+        self.image_hash = (self.image_hash or "").strip() or None
+        if self.image_hash is not None and len(self.image_hash) > 128:
+            raise ValidationError("图片哈希过长")
+        self.image_url = (self.image_url or "").strip() or None
+        if self.image_url is not None and len(self.image_url) > 1024:
+            raise ValidationError("图片地址过长")
+        if self.deleted_at is not None:
+            self.deleted_at = as_utc(self.deleted_at)
+
+    @property
+    def is_deleted(self) -> bool:
+        return self.deleted_at is not None
+
+    def daily_cost_cents(self, days_since: int) -> int:
+        """price / max(1, daysSince)，四舍五入到整数分。"""
+        days = max(1, int(days_since))
+        return (self.price_cents + days // 2) // days
+
+    def soft_delete(self, at: datetime | None = None) -> None:
+        if self.deleted_at is None:
+            self.deleted_at = as_utc(at or now_utc())
+
+
+@dataclass(slots=True)
+class PurchaseIntent:
+    """购买意图（P2）。状态机：CREATED -> COOLING_DOWN -> DECIDED，延期仅一次。"""
+
+    item_name: str
+    price_cents: int
+    image_url: str | None = None
+    link: str | None = None
+    reason: str | None = None
+    status: IntentStatus = IntentStatus.CREATED
+    cooling_ends_at: datetime | None = None
+    decision: Decision | None = None
+    deferred_once: bool = False
+    id: int | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.status, IntentStatus):
+            self.status = IntentStatus(self.status)
+        if self.decision is not None and not isinstance(self.decision, Decision):
+            self.decision = Decision(self.decision)
+        self.item_name = (self.item_name or "").strip()
+        if not self.item_name:
+            raise ValidationError("意图名称不能为空")
+        if len(self.item_name) > 255:
+            raise ValidationError("意图名称过长")
+        self.price_cents = require_positive_cents(self.price_cents)
+        if self.price_cents <= 0:
+            raise ValidationError("价格必须大于 0")
+        self.image_url = (self.image_url or "").strip() or None
+        if self.image_url is not None and len(self.image_url) > 1024:
+            raise ValidationError("图片地址过长")
+        self.link = (self.link or "").strip() or None
+        if self.link is not None and len(self.link) > 1024:
+            raise ValidationError("链接过长")
+        self.reason = (self.reason or "").strip() or None
+        if self.reason is not None and len(self.reason) > 2000:
+            raise ValidationError("购买理由过长")
+        if self.cooling_ends_at is not None:
+            self.cooling_ends_at = as_utc(self.cooling_ends_at)
+        if self.created_at is not None:
+            self.created_at = as_utc(self.created_at)
+        if self.updated_at is not None:
+            self.updated_at = as_utc(self.updated_at)
+
+    @property
+    def is_decided(self) -> bool:
+        return self.status is IntentStatus.DECIDED
+
+    def start_cooling(self, now: datetime, hours: int = 48) -> None:
+        if self.status is not IntentStatus.CREATED:
+            raise InvalidStateTransition("只有 CREATED 状态的意图可以进入冷静期")
+        self.status = IntentStatus.COOLING_DOWN
+        self.cooling_ends_at = as_utc(now) + timedelta(hours=hours)
+        self.updated_at = as_utc(now)
+
+    def defer(self, now: datetime, hours: int = 48) -> None:
+        if self.status is not IntentStatus.COOLING_DOWN:
+            raise InvalidStateTransition("只有冷静期中的意图可以延期")
+        if self.deferred_once:
+            raise InvalidStateTransition("延期仅可使用一次")
+        base = max(as_utc(now), self.cooling_ends_at or as_utc(now))
+        self.cooling_ends_at = base + timedelta(hours=hours)
+        self.deferred_once = True
+        self.updated_at = as_utc(now)
+
+    def decide(self, decision: Decision, now: datetime, hours: int = 48) -> None:
+        if self.status is IntentStatus.DECIDED:
+            raise InvalidStateTransition("该意图已完成决策")
+        if self.status is not IntentStatus.COOLING_DOWN:
+            raise InvalidStateTransition("意图尚未进入冷静期，不能直接决策")
+        if decision is Decision.DEFERRED:
+            self.defer(now, hours)
+            return
+        self.decision = decision
+        self.status = IntentStatus.DECIDED
+        self.updated_at = as_utc(now)

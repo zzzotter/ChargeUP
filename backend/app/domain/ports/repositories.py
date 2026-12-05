@@ -13,10 +13,12 @@ from app.domain.entities import (
     Category,
     CategoryRule,
     ImportRecord,
+    PurchaseIntent,
     Transaction,
     UserSettings,
+    WardrobeItem,
 )
-from app.domain.enums import AlertLevel, Direction, Source
+from app.domain.enums import AlertLevel, Direction, IntentStatus, Source
 
 
 @dataclass(frozen=True)
@@ -151,6 +153,34 @@ class SettingsRepository(Protocol):
 
 
 @runtime_checkable
+class WardrobeRepository(Protocol):
+    def add(self, item: WardrobeItem) -> WardrobeItem: ...
+
+    def get(self, item_id: int, *, include_deleted: bool = False) -> WardrobeItem | None: ...
+
+    def update(self, item: WardrobeItem) -> WardrobeItem: ...
+
+    def list_all(self, *, include_deleted: bool = False) -> list[WardrobeItem]: ...
+
+    def find_by_image_hash(self, image_hash: str) -> WardrobeItem | None:
+        """用于图片存储复用：返回首个未删除的同哈希物品。"""
+        ...
+
+
+@runtime_checkable
+class PurchaseIntentRepository(Protocol):
+    def add(self, intent: PurchaseIntent) -> PurchaseIntent: ...
+
+    def get(self, intent_id: int) -> PurchaseIntent | None: ...
+
+    def update(self, intent: PurchaseIntent) -> PurchaseIntent: ...
+
+    def list(
+        self, *, status: IntentStatus | None = None, limit: int = 20, offset: int = 0
+    ) -> tuple[list[PurchaseIntent], int]: ...
+
+
+@runtime_checkable
 class UnitOfWork(Protocol):
     """事务边界。用例层通过 with 语句使用，领域层不感知数据库。"""
 
@@ -161,6 +191,8 @@ class UnitOfWork(Protocol):
     budget_events: BudgetEventRepository
     imports: ImportRecordRepository
     settings: SettingsRepository
+    wardrobe: WardrobeRepository
+    intents: PurchaseIntentRepository
 
     def __enter__(self) -> UnitOfWork: ...
 
