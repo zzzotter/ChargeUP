@@ -1,0 +1,27 @@
+{
+  "catalog": "AC-C-04 / AC-D-07 · 模块开关回归",
+  "modules": [
+    {
+      "module": "wardrobe",
+      "disabled_status": 409,
+      "disabled_code": "MODULE_DISABLED",
+      "affected": ["/wardrobe-items"],
+      "unaffected": ["/transactions", "/stats/summary", "/categories", "/budget"]
+    },
+    {
+      "module": "intents",
+      "disabled_status": 409,
+      "disabled_code": "MODULE_DISABLED",
+      "affected": ["/purchase-intents"],
+      "unaffected": ["/transactions", "/stats/summary", "/budget"]
+    },
+    {
+      "module": "feedback",
+      "disabled_status": null,
+      "disabled_code": null,
+      "affected": [],
+      "unaffected": ["/transactions"],
+      "note": "反馈为 P1 展示能力，关闭后记账主流程必须不受影响；契约未定义独立反馈端点"
+    }
+  ]
+}

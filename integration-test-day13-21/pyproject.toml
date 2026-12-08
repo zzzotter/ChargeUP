@@ -1,0 +1,22 @@
+[project]
+name = "ledger-guard-integration-test"
+version = "0.1.0"
+description = "ledger-guard 集成岗自建测试工程（第 13–21 天）"
+requires-python = ">=3.11"
+dependencies = ["pytest>=8.0", "httpx>=0.27"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q --strict-markers --strict-config"
+markers = [
+    "offline: 不依赖任何交付物，随时可跑（自检、契约常量、数据完整性）",
+    "contract: P1/P2 契约测试（字段、枚举、错误码）",
+    "p1: 第 13–14 天 · 物品档案与日均成本",
+    "p2: 第 15–18 天 · 意图、冷静期、相似度、AI 劝阻",
+    "security: 第 18–19 天 · 上传安全、硬删、密钥暴露",
+    "ui: 第 19 天 · OCR 本地隔离与前端静态检查",
+    "e2e: 第 20 天 · 端到端回归",
+    "slow: 超过 2 秒的用例（需 --run-slow）",
+]
+filterwarnings = ["ignore::DeprecationWarning"]

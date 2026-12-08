@@ -1,0 +1,85 @@
+{
+  "catalog": "TD-G-01 ~ TD-G-05 · 物品档案",
+  "cases": [
+    {
+      "case": "g01_full",
+      "td": "TD-G-01",
+      "name": "全字段样本 · 羊毛大衣",
+      "price": 69900,
+      "purchasedAt": "2026-01-10",
+      "firstWornAt": "2026-01-12",
+      "imageHash": "sha256:aaaa1111bbbb2222cccc3333dddd4444",
+      "expect": "建档成功，dailyCost = price / max(1, daysSince)"
+    },
+    {
+      "case": "g01_minimal",
+      "td": "TD-G-01",
+      "name": "最小字段样本 · 帆布鞋",
+      "price": 15900,
+      "purchasedAt": "2026-02-01",
+      "firstWornAt": null,
+      "imageHash": null,
+      "expect": "仅必填字段也可建档"
+    },
+    {
+      "case": "g03_missing_first_worn",
+      "td": "TD-G-03",
+      "name": "首穿缺失 · 雨伞",
+      "price": 4900,
+      "purchasedAt": "2026-02-20",
+      "firstWornAt": null,
+      "imageHash": null,
+      "expect": "不报错，日均成本有降级兜底"
+    },
+    {
+      "case": "g02_same_hash_a",
+      "td": "TD-G-02",
+      "name": "同图样本 A · 黑色双肩包",
+      "price": 29900,
+      "purchasedAt": "2026-03-01",
+      "firstWornAt": "2026-03-02",
+      "imageHash": "sha256:deadbeefdeadbeefdeadbeefdeadbeef",
+      "expect": "与 B 共用哈希，服务端应去重存储"
+    },
+    {
+      "case": "g02_same_hash_b",
+      "td": "TD-G-02",
+      "name": "同图样本 B · 黑色双肩包（同图）",
+      "price": 29900,
+      "purchasedAt": "2026-03-05",
+      "firstWornAt": "2026-03-06",
+      "imageHash": "sha256:deadbeefdeadbeefdeadbeefdeadbeef",
+      "expect": "上传同一图片时复用已有存储"
+    },
+    {
+      "case": "g05_negative_price",
+      "td": "TD-G-05",
+      "name": "非法价格 · 负值",
+      "price": -100,
+      "purchasedAt": "2026-03-10",
+      "firstWornAt": null,
+      "imageHash": null,
+      "expect": "422 VALIDATION_ERROR"
+    },
+    {
+      "case": "g05_zero_price",
+      "td": "TD-G-05",
+      "name": "非法价格 · 零元",
+      "price": 0,
+      "purchasedAt": "2026-03-10",
+      "firstWornAt": null,
+      "imageHash": null,
+      "expect": "按业务规则拒识（422）"
+    },
+    {
+      "case": "g05_float_price",
+      "td": "TD-G-05",
+      "name": "非法价格 · 浮点",
+      "price": 129.9,
+      "purchasedAt": "2026-03-10",
+      "firstWornAt": null,
+      "imageHash": null,
+      "expect": "422（金额必须整数分）"
+    }
+  ]
+}

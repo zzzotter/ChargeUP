@@ -1,0 +1,23 @@
+{
+  "catalog": "AC-F-09 · 第 20 天端到端回归（按验收清单）",
+  "p0_smoke": [
+    { "id": "AC-A-01", "name": "OpenAPI 可访问", "method": "GET", "path": "/openapi.json", "expect_status": [200] },
+    { "id": "P0-健康", "name": "健康检查", "method": "GET", "path": "/health", "expect_status": [200] },
+    { "id": "AC-B-07", "name": "交易列表", "method": "GET", "path": "/transactions", "expect_status": [200] },
+    { "id": "AC-B-04", "name": "分类列表", "method": "GET", "path": "/categories", "expect_status": [200] },
+    { "id": "AC-B-05", "name": "月度概要", "method": "GET", "path": "/stats/summary", "expect_status": [200] },
+    { "id": "AC-B-06", "name": "预算读取", "method": "GET", "path": "/budget", "expect_status": [200] },
+    { "id": "AC-E-01", "name": "硬删拦截", "method": "DELETE", "path": "/transactions/999999", "params": { "hard": "true" }, "expect_status": [404, 405] }
+  ],
+  "p1_flow": [
+    "创建物品 → 详情返回 dailyCost/daysSince → 列表可见 → 软删除后列表不可见"
+  ],
+  "p2_flow": [
+    "创建意图（CREATED）→ 相似检测 → 生成劝阻 → 延期（COOLING_DOWN）→ 决策 → 列表状态一致"
+  ],
+  "exit_criteria": [
+    "P0 冒烟全部通过（未通过即阻断）",
+    "P1/P2 主路径通过；未实现模块在报告中标注完成范围",
+    "所有 fail 均登记缺陷并给出严重度"
+  ]
+}

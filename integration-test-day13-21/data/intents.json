@@ -1,0 +1,49 @@
+{
+  "catalog": "TD-H-01 ~ TD-H-06 · 购买意图",
+  "cases": [
+    {
+      "case": "h01_valid",
+      "td": "TD-H-01",
+      "itemName": "降噪耳机",
+      "price": 129900,
+      "reason": "通勤想安静一点",
+      "expect": "201，status=CREATED，decision=null，deferredOnce=false"
+    },
+    {
+      "case": "h01_no_reason",
+      "td": "TD-H-01",
+      "itemName": "机械键盘",
+      "price": 49900,
+      "reason": null,
+      "expect": "reason 可空，仍可创建"
+    },
+    {
+      "case": "h04_zero_price",
+      "td": "TD-H-04",
+      "itemName": "零元商品",
+      "price": 0,
+      "expect": "422 VALIDATION_ERROR"
+    },
+    {
+      "case": "h04_float_price",
+      "td": "TD-H-04",
+      "itemName": "浮点价格",
+      "price": 99.5,
+      "expect": "422（金额必须整数分）"
+    },
+    {
+      "case": "h04_missing_name",
+      "td": "TD-H-04",
+      "itemName": "",
+      "price": 100,
+      "expect": "422，details 指明 itemName"
+    },
+    {
+      "case": "h04_unknown_decision",
+      "td": "TD-H-04",
+      "itemName": "非法决策枚举",
+      "price": 100,
+      "expect": "POST decision 传 REFUNDED → 422"
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "catalog": "TD-I-01 ~ TD-I-04 · 相似度检测",
+  "threshold": 0.78,
+  "cases": [
+    {
+      "case": "i01_same_item_other_color",
+      "td": "TD-I-01",
+      "wardrobe": { "name": "Nike Air Force 1 白色 42 码", "price": 79900, "purchasedAt": "2026-05-01", "firstWornAt": "2026-05-03" },
+      "intent": { "itemName": "Nike Air Force 1 黑色 42 码", "price": 79900 },
+      "expect_match": true,
+      "rationale": "同款不同色，元数据即可粗筛命中"
+    },
+    {
+      "case": "i02_same_category_diff_style",
+      "td": "TD-I-02",
+      "wardrobe": { "name": "优衣库 圆领纯棉 T 恤 白色", "price": 7900, "purchasedAt": "2026-05-02", "firstWornAt": null },
+      "intent": { "itemName": "Nike Air Force 1 黑色 42 码", "price": 79900 },
+      "expect_match": false,
+      "rationale": "同属服饰但外观差异大，不应误报"
+    },
+    {
+      "case": "i02_unrelated",
+      "td": "TD-I-02",
+      "wardrobe": { "name": "不锈钢真空保温杯 500ml", "price": 12900, "purchasedAt": "2026-05-03", "firstWornAt": null },
+      "intent": { "itemName": "机械键盘 87 键", "price": 49900 },
+      "expect_match": false,
+      "rationale": "品类完全不同"
+    },
+    {
+      "case": "i04_empty_archive",
+      "td": "TD-I-04",
+      "wardrobe": null,
+      "intent": { "itemName": "空档案匹配测试", "price": 1000 },
+      "expect_match": false,
+      "rationale": "P1 无物品时返回空列表且不报错"
+    }
+  ]
+}

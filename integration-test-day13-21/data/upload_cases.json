@@ -1,0 +1,47 @@
+{
+  "catalog": "TD-K-05 / AC-E-06 · 图片上传安全",
+  "max_bytes": 5242880,
+  "valid_png_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "cases": [
+    {
+      "case": "k05_exe_as_png",
+      "td": "TD-K-05",
+      "filename": "evil.exe.png",
+      "content_type": "image/png",
+      "payload": "MZ",
+      "expect": "拒识：不能借上传落地可执行文件"
+    },
+    {
+      "case": "k05_pdf_as_image",
+      "td": "TD-K-05",
+      "filename": "invoice.pdf",
+      "content_type": "application/pdf",
+      "payload": "%PDF-1.7",
+      "expect": "拒识：仅 jpg/png/webp"
+    },
+    {
+      "case": "k05_traversal_name",
+      "td": "TD-K-05",
+      "filename": "../../etc/passwd.png",
+      "content_type": "image/png",
+      "payload": "PNG",
+      "expect": "路径被规范化/拒识，不写到目录外"
+    },
+    {
+      "case": "k05_double_extension",
+      "td": "TD-K-05",
+      "filename": "shell.php.png",
+      "content_type": "image/png",
+      "payload": "<?php echo 1; ?>",
+      "expect": "内容校验不通过 → 拒识"
+    },
+    {
+      "case": "k09_oversize",
+      "td": "TD-K-09",
+      "filename": "huge.png",
+      "content_type": "image/png",
+      "oversize": true,
+      "expect": "超限拒识（413 或 422），不落盘"
+    }
+  ]
+}

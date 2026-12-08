@@ -1,0 +1,21 @@
+{
+  "catalog": "AC-E-07 · 截图 OCR 本地隔离",
+  "forbidden_server_paths": [
+    "/ocr",
+    "/ocr/recognize",
+    "/screenshots",
+    "/screenshots/ocr",
+    "/imports/screenshot-candidates/ocr"
+  ],
+  "forbidden_payload_keys": ["image", "imageBase64", "screenshot", "file", "ocrText"],
+  "web_scan": {
+    "ocr_library_markers": ["tesseract", "paddleocr", "paddle-ocr", "ocrad", "tesseract.js"],
+    "network_markers": ["fetch(", "XMLHttpRequest", "axios", "navigator.sendBeacon"],
+    "note": "OCR 允许在浏览器端运行，但不得把图片/截图上传到服务端"
+  },
+  "fallback_expectations": [
+    "OCR 失败时前端给出可操作提示（重试 / 改用快捷填写）",
+    "失败不阻塞记账主流程",
+    "不向服务端发送任何截图内容"
+  ]
+}

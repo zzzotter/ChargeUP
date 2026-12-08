@@ -1,0 +1,24 @@
+{
+  "catalog": "TD-J-01 ~ TD-J-06 · AI 劝阻、人设与工时",
+  "timeout_seconds": 8,
+  "timeout_tolerance_seconds": 1.5,
+  "personas": [
+    { "persona": "DIRECT", "label": "直言", "style_markers": ["直接", "别", "忍", "冷静", "想清楚"] },
+    { "persona": "GENTLE", "label": "委婉", "style_markers": ["要不要", "或许", "可以", "先", "给自己"] },
+    { "persona": "RATIONAL", "label": "理性", "style_markers": ["预算", "占比", "数据", "计算", "成本"] }
+  ],
+  "workhour_cases": [
+    { "case": "j02_hourly_set", "td": "TD-J-02", "price": 129900, "hourlyRate": 5000, "expect_hours": 25.98 },
+    { "case": "j02_hourly_high", "td": "TD-J-02", "price": 49900, "hourlyRate": 15000, "expect_hours": 3.33 }
+  ],
+  "port_isolation_cases": [
+    { "case": "j06_persuasion_with_transaction", "td": "TD-J-06", "expect": "404 NOT_FOUND（劝阻只接受 PurchaseIntent）" },
+    { "case": "j06_persuasion_with_wardrobe", "td": "TD-J-06", "expect": "404 NOT_FOUND（P1 物品不是 PurchaseIntent）" },
+    { "case": "j06_review_endpoint_absent", "td": "TD-J-06", "expect": "ReviewPort 不对外暴露端点（非契约路径应 404）" }
+  ],
+  "degrade_cases": [
+    { "case": "j04_timeout", "td": "TD-J-04", "expect": "≤8s 内返回，degraded=true，HTTP 200" },
+    { "case": "j05_provider_5xx", "td": "TD-J-05", "expect": "降级模板，不返回 5xx" },
+    { "case": "j05_invalid_json", "td": "TD-J-05", "expect": "降级模板，不报错中断" }
+  ]
+}
