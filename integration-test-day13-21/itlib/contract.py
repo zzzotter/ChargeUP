@@ -96,6 +96,7 @@ ENDPOINTS: dict[str, str] = {
     "intent_list": "/purchase-intents",
     "intent_create": "/purchase-intents",
     "intent_detail": "/purchase-intents/{id}",
+    "intent_cooling": "/purchase-intents/{id}/cooling",
     "intent_similar": "/purchase-intents/{id}/similar",
     "intent_persuasion": "/purchase-intents/{id}/persuasion",
     "intent_decision": "/purchase-intents/{id}/decision",
@@ -115,6 +116,12 @@ NON_CONTRACT_PATHS = frozenset(
         "/purchase-intents/{id}/review",
     }
 )
+
+# --------------------------------------------------------------------- 冻结契约的明确要求
+# §7.4 ApiError.details 定义为 [{field, reason}] 数组；实现若返回对象，属契约偏差（B-01）。
+ERROR_DETAILS_CONTRACT = "array"
+# §7.4 Persuasion 必须包含 persona；缺少即为契约偏差（B-02）。
+PERSUASION_REQUIRED = ("text", "persona", "degraded", "workHours")
 
 # --------------------------------------------------------------------- 错误码（§7.5）
 ERROR_CODES: dict[str, int] = {

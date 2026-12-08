@@ -84,11 +84,11 @@ def test_daily_cost_never_exceeds_price(api: ApiClient, cleanup, unique):
 
 @pytest.mark.p1
 def test_sort_by_daily_cost(api: ApiClient, cleanup, unique):
-    """[TC-P1-14] AC-C-02 排序：sort=dailyCost 返回降序（日均成本高→低）。"""
+    """[TC-P1-14] AC-C-02 排序：sort=-dailyCost 返回降序（日均成本高→低）。"""
     token = unique("IT-日均排序")
     create_wardrobe(api, cleanup, name=f"{token}-便宜", price=1000, first_worn_at=None)
     create_wardrobe(api, cleanup, name=f"{token}-贵", price=100000, first_worn_at=None)
-    response = api.get(ENDPOINTS["wardrobe_list"], params={"q": token, "sort": "dailyCost", "pageSize": 10})
+    response = api.get(ENDPOINTS["wardrobe_list"], params={"q": token, "sort": "-dailyCost", "pageSize": 10})
     assert response.status == 200, response.text[:200]
     values = [item["dailyCost"] for item in response.json()["items"]]
     assert values == sorted(values, reverse=True), f"dailyCost 未降序：{values}"

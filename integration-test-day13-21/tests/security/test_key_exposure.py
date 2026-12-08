@@ -35,7 +35,7 @@ def _iter_source_files(root):
 @pytest.mark.security
 def test_openapi_has_no_secret(api: ApiClient):
     """[TC-SEC-20] AC-E-03 密钥保护：OpenAPI 文档不得出现密钥特征串。"""
-    response = api.get("/openapi.json")
+    response = api.root_get("/openapi.json")
     if response.missing:
         pytest.skip("OpenAPI 未开启（DOCS_ENABLED=false）")
     assert response.status == 200
@@ -74,18 +74,28 @@ def test_web_source_has_no_hardcoded_key(web_dir):
 
 @pytest.mark.security
 def test_repo_env_example_has_no_real_key(repo_root):
-    """[TC-SEC-23] AC-E-03 密钥保护：示例配置不得填入真实密钥。"""
+    """[TC-SEC-23] AC-E-03 密钥保护：示例配置不得填入真实密钥（仅检查密钥类变量）。"""
     examples = list(repo_root.glob("**/.env.example"))
     if not examples:
         pytest.skip("未找到 .env.example")
+
+    # 只检查“密钥类变量 + 值不像占位符”的组合；BASE_URL/MODEL/PASSWORD 占位文案不算泄露
+    key_var = re.compile(r"^\s*[A-Z0-9_]*(?:KEY|TOKEN|SECRET)[A-Z0-9_]*\s*=", re.IGNORECASE)
+    placeholder = re.compile(
+        r"^(<.*>|\$\{.*\}|#.*|)$|(change|example|placeholder|your[-_]|dummy|sample|password|secret|token|xxx|\*\*\*)",
+        re.IGNORECASE,
+    )
     offenders = []
     for path in examples:
         text = path.read_text(encoding="utf-8", errors="ignore")
         if _SECRET_PATTERN.search(text):
-            offenders.append(str(path))
+            offenders.append(f"{path}: 含 sk- 字面量")
         for line in text.splitlines():
-            if "DEEPSEEK" in line.upper() and "=" in line:
-                value = line.split("=", 1)[1].strip()
-                if value and not value.startswith(("<", "${", "#")) and len(value) > 12:
-                    offenders.append(f"{path}: {line.strip()[:60]}")
+            if not key_var.match(line):
+                continue
+            value = line.split("=", 1)[1].strip().strip("\"'")
+            if placeholder.search(value):
+                continue
+            if len(value) >= 12:
+                offenders.append(f"{path}: {line.split('=', 1)[0].strip()}=***")
     assert not offenders, f"示例配置疑似包含真实密钥：{offenders}"

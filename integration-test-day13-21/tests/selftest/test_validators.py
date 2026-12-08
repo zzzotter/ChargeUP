@@ -163,18 +163,25 @@ def test_error_response_accepts_contract_shape():
 
 @pytest.mark.offline
 def test_error_response_rejects_object_details():
-    """[TC-SELF-13] AC-A-03 错误体：details 为对象（非契约数组）必须失败。"""
-    body = {"code": "VALIDATION_ERROR", "message": "校验失败", "details": {"request_id": "x", "errors": []}}
+    """[TC-SELF-13] AC-A-03 错误体：严格模式下 details 为对象必须失败。"""
+    body = {"code": "VALIDATION_ERROR", "message": "校验失败", "details": {"requestId": "x", "errors": []}}
     with pytest.raises(AssertionError, match="details 必须是数组"):
-        assert_error_response(_resp(422, body), status=422)
+        assert_error_response(_resp(422, body), status=422, strict_details=True)
+
+
+@pytest.mark.offline
+def test_error_response_lenient_mode_accepts_other_shapes():
+    """[TC-SELF-14] AC-A-03 行为模式：默认不校验结构，避免一处偏差污染行为用例。"""
+    body = {"code": "VALIDATION_ERROR", "message": "校验失败", "details": {"requestId": "x", "errors": []}}
+    assert_error_response(_resp(422, body), status=422, code="VALIDATION_ERROR")
 
 
 @pytest.mark.offline
 def test_error_response_rejects_malformed_detail_item():
-    """[TC-SELF-14] AC-A-03 错误体：details 条目缺 field/reason 必须失败。"""
+    """[TC-SELF-17] AC-A-03 错误体：严格模式下条目缺 field/reason 必须失败。"""
     body = {"code": "VALIDATION_ERROR", "message": "x", "details": [{"field": "price"}]}
     with pytest.raises(AssertionError, match="reason"):
-        assert_error_response(_resp(422, body))
+        assert_error_response(_resp(422, body), strict_details=True)
 
 
 # --------------------------------------------------------------------- 排序 / 密钥

@@ -112,8 +112,14 @@ def assert_error_response(
     status: int | None = None,
     code: str | None = None,
     details_required: bool = False,
+    strict_details: bool = False,
 ) -> Mapping[str, Any]:
-    """错误体契约：{code,message,details?}；details 必须是 [{field,reason}] 数组（§7.4）。"""
+    """错误体契约：{code,message,details?}。
+
+    默认只校验统一包裹与业务码（行为用例用）；`strict_details=True` 时额外要求
+    `details` 为 §7.4 规定的 [{field,reason}] 数组——结构级断言集中在
+    `tests/contracts/test_error_contract.py`，避免一处结构偏差污染大量行为用例。
+    """
     if status is not None:
         assert response.status == status, (
             f"{response.request_line} 期望 HTTP {status}，实际 {response.status}：{response.text[:300]}"
@@ -128,15 +134,16 @@ def assert_error_response(
         assert body["code"] == code, f"期望 code={code}，实际 {body['code']}（message={body.get('message')}）"
     if "details" in body and body["details"] is not None:
         details = body["details"]
-        assert isinstance(details, list), (
-            "details 必须是数组 [{field,reason}]（§7.4 ApiError）；"
-            f"实际为 {type(details).__name__}：{details!r}。"
-            "若后端返回 {request_id,errors[]}，即为契约不符（见缺陷 D-08）"
-        )
-        for index, item in enumerate(details):
-            assert isinstance(item, Mapping), f"details[{index}] 必须是对象：{item!r}"
-            assert isinstance(item.get("field"), str) and item["field"], f"details[{index}] 缺少 field"
-            assert isinstance(item.get("reason"), str) and item["reason"], f"details[{index}] 缺少 reason"
+        if strict_details or details_required:
+            assert isinstance(details, list), (
+                "details 必须是数组 [{field,reason}]（§7.4 ApiError）；"
+                f"实际为 {type(details).__name__}：{details!r}。"
+                "若实现返回 {requestId,errors[]}，需三方回写契约或修改实现"
+            )
+            for index, item in enumerate(details):
+                assert isinstance(item, Mapping), f"details[{index}] 必须是对象：{item!r}"
+                assert isinstance(item.get("field"), str) and item["field"], f"details[{index}] 缺少 field"
+                assert isinstance(item.get("reason"), str) and item["reason"], f"details[{index}] 缺少 reason"
     elif details_required:
         assert False, f"期望 details 数组但缺失：{body!r}"
     return body
@@ -175,3 +182,26 @@ def assert_no_secret(text: str, *, secrets: Sequence[str] = ("sk-", "DEEPSEEK_AP
     lowered = text.lower()
     for marker in secrets:
         assert marker.lower() not in lowered, f"发现疑似密钥特征串 {marker!r}（SRS 4.2 密钥仅后端环境变量）"
+
+
+def error_field_names(payload: Any) -> list[str]:
+    """从错误体中提取字段名，兼容契约数组与 FastAPI 对象两种 details 形态。
+
+    仅用于“字段能被指出”的行为断言；`details` 结构本身是否符合契约，由
+    `tests/contracts/test_error_contract.py` 单独严格断言（不在这里放宽）。
+    """
+    if not isinstance(payload, Mapping):
+        return []
+    details = payload.get("details")
+    names: list[str] = []
+    if isinstance(details, list):
+        for item in details:
+            if isinstance(item, Mapping) and isinstance(item.get("field"), str):
+                names.append(item["field"])
+    elif isinstance(details, Mapping):
+        for item in details.get("errors") or []:
+            if isinstance(item, Mapping):
+                loc = item.get("loc") or []
+                if loc:
+                    names.append(str(loc[-1]))
+    return names

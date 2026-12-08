@@ -64,17 +64,14 @@ def test_work_hours_follows_price_and_rate(api: ApiClient, settings_sandbox, cle
 
 @pytest.mark.p2
 def test_persona_changes_text(api: ApiClient, cleanup, unique):
-    """[TC-P2-42] AC-D-06 人设区分：DIRECT 与 GENTLE 的文案应不同。"""
+    """[TC-P2-42] AC-D-06 人设区分：DIRECT 与 GENTLE 的文案必须不同（降级模板同样要区分）。"""
     intent = create_intent(api, cleanup, item_name=unique("IT-人设"), price=20000)
     direct = _persuade(api, intent["id"], "DIRECT")
     gentle = _persuade(api, intent["id"], "GENTLE")
 
-    if direct.get("degraded") and gentle.get("degraded"):
-        pytest.skip("AI 未配置：两次均为模板降级，无法验证语气区分（AC-D-06 需真实调用或分人设模板）")
-
-    assert direct["persona"] == "DIRECT"
-    assert gentle["persona"] == "GENTLE"
-    assert direct["text"] != gentle["text"], "切换人设后文案完全相同，语气未区分"
+    # 契约要求“语气显著区分”；模板降级不是相同文案的理由
+    assert direct["text"].strip() and gentle["text"].strip(), "劝阻文案不得为空"
+    assert direct["text"] != gentle["text"], "切换人设后文案完全相同，语气未区分（含降级模板）"
 
 
 @pytest.mark.p2

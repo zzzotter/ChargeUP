@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import pytest
 
 from itlib.contract import COOLING_HOURS_DEFAULT, ENDPOINTS
@@ -43,7 +45,7 @@ def test_cooling_end_is_stable(api: ApiClient, cleanup, unique):
 
 @pytest.mark.p2
 def test_defer_extends_cooling(api: ApiClient, cleanup, unique):
-    """[TC-P2-22] AC-D-03 延期：结束后 new ≈ now + 48h，且晚于原到期时间。"""
+    """[TC-P2-22] AC-D-03 延期：在原到期时间上顺延 48h（不是重置为 now+48h），且只允许一次。"""
     intent = create_intent(api, cleanup, item_name=unique("IT-延期延长"), price=1000)
     cooling = ensure_cooling(api, intent["id"])
     before = cooling["coolingEndsAt"]
@@ -54,8 +56,16 @@ def test_defer_extends_cooling(api: ApiClient, cleanup, unique):
     assert response.status == 200, f"延期失败：{response.status} {response.text[:300]}"
 
     after = get_intent(api, intent["id"])["coolingEndsAt"]
-    assert after > before, f"延期后到期时间未延后：{before} -> {after}"
-    assert_time_close(after, COOLING_HOURS_DEFAULT * 3600, tolerance_seconds=300, field="coolingEndsAt(after defer)")
+    assert_iso8601(before, "coolingEndsAt(before)")
+    assert_iso8601(after, "coolingEndsAt(after)")
+
+    before_dt = datetime.fromisoformat(before.replace("Z", "+00:00"))
+    after_dt = datetime.fromisoformat(after.replace("Z", "+00:00"))
+    assert after_dt > before_dt, f"延期后到期时间未延后：{before} -> {after}"
+    delta = (after_dt - before_dt).total_seconds()
+    assert abs(delta - COOLING_HOURS_DEFAULT * 3600) <= 300, (
+        f"延期应对原到期时间顺延 {COOLING_HOURS_DEFAULT}h，实际顺延 {delta / 3600:.2f}h：{before} -> {after}"
+    )
 
 
 @pytest.mark.p2

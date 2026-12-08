@@ -2,6 +2,7 @@
 
 > 冻结契约：`docs/frontend/day1/页面清单-用户流程-线框.docx` §7（2026-11-28 三方决定冻结）。
 > 以下 5 处契约未覆盖，直接影响 P1/P2 用例的“强断言”。处理原则：**不猜实现，可配置钩子 + 明确 skip 原因**。
+> 其中 #2 已由实现补齐 `/cooling`（契约仍待回写）；#1/#3/#4/#5 仍为开口。
 
 ## #1 图片上传端点未定义（R-13）
 
@@ -10,12 +11,13 @@
 - **处理**：`--upload-endpoint` / `IT_IMAGE_UPLOAD_ENDPOINT`（默认空）。未配置时 `tests/security/test_upload_security.py`、`TC-P1-22` 全部 skip，原因文案指向本文件。
 - **建议决策**：`POST /wardrobe-items/{id}/image`（multipart，字段 `file`）或在创建接口支持 multipart。决定后写回 §7.2 再放开用例。
 
-## #2 进入 COOLING_DOWN 的触发方式未定义
+## #2 进入 COOLING_DOWN 的触发方式未定义（实现已补齐 `/cooling`，契约待回写）
 
 - **现象**：§7.2 有 `similar`、`persuasion`、`decision`、`defer`，但没有“进入冷静期”的显式端点；§7.3 只冻结状态枚举。
-- **影响**：状态机用例需要一个确定入口。
-- **处理**：`ensure_cooling()` 依次探测 `persuasion → similar`；都未触发则 skip（原因指向本文件）。
-- **建议决策**：明确“persuasion 成功即进入 COOLING_DOWN”，或新增 `POST /purchase-intents/{id}/cooling`。建议前者（少一个端点，语义自然）。
+- **现状**：ChargeUP 后端已提供 `POST /purchase-intents/{id}/cooling` 并在 OpenAPI/README 声明；冻结文档尚未回写（契约漂移 B-03）。
+- **处理**：`ensure_cooling()` **优先调用 `/cooling`**；不存在时回退 `persuasion → similar`；仍无法进入才 skip。
+- **建议决策**：三方评审后把 `/cooling` 写回 §7.2（含 409 语义与 48h 起算点），并同步前端。
+- **测试影响**：此前 10 条冷却/状态机用例跳过，现已全部执行（见 `tests/p2/test_cooling_period.py`、`test_state_machine.py`）。
 
 ## #3 无可控时钟，48h 边界不可精确断言
 

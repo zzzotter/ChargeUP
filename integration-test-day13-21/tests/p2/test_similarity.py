@@ -62,11 +62,19 @@ def test_same_item_different_color_is_detected(api: ApiClient, cleanup, unique, 
 
 @pytest.mark.p2
 def test_unrelated_item_not_matched(api: ApiClient, cleanup, unique, data):
-    """[TC-P2-32] AC-D-02 不误报（TD-I-02）：完全不同的商品不得出现在匹配列表。"""
+    """[TC-P2-32] AC-D-02 不误报（TD-I-02）：完全不同的商品不得出现在匹配列表。
+
+    两侧使用**不同的**随机后缀，避免“同一 tag 导致名称相似”这一测试自身干扰。
+    """
     case = data.load("similarity_cases.json")["cases"][2]
-    tag = unique("无关")
-    wardrobe = create_wardrobe(api, cleanup, name=f"{case['wardrobe']['name']} {tag}", price=case["wardrobe"]["price"])
-    intent = create_intent(api, cleanup, item_name=f"{case['intent']['itemName']} {tag}", price=case["intent"]["price"])
+    wardrobe_tag = unique("无关甲")
+    intent_tag = unique("无关乙")
+    wardrobe = create_wardrobe(
+        api, cleanup, name=f"{case['wardrobe']['name']} {wardrobe_tag}", price=case["wardrobe"]["price"]
+    )
+    intent = create_intent(
+        api, cleanup, item_name=f"{case['intent']['itemName']} {intent_tag}", price=case["intent"]["price"]
+    )
 
     matches = _similar(api, intent["id"])
     matched_ids = {str(item["itemId"]) for item in matches}

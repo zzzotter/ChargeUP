@@ -18,6 +18,7 @@ from itlib.validators import (
     assert_money,
     assert_no_float_money,
     assert_page,
+    error_field_names,
 )
 
 pytestmark = pytest.mark.contract
@@ -68,16 +69,20 @@ def test_wardrobe_purchased_at_is_iso(api: ApiClient, cleanup, unique):
 
 @pytest.mark.contract
 def test_wardrobe_invalid_price_uses_contract_error(api: ApiClient):
-    """[TC-P1C-05] AC-A-03 错误体：非法价格必须 422，details 为 [{field,reason}] 数组。"""
+    """[TC-P1C-05] AC-A-03/A-06 错误语义：负价格 422，且错误能指出 price 字段。
+
+    说明：`details` 的结构（数组 vs 对象）由 `test_error_contract.py` 单独严格校验，
+    这里只验证状态码、业务码与“能定位字段”这一行为语义。
+    """
     response = api.post(
         ENDPOINTS["wardrobe_create"],
-        json={"name": "IT-非法价格", "price": 0, "purchasedAt": "2026-05-01"},
+        json={"name": "IT-非法价格", "price": -1, "purchasedAt": "2026-05-01"},
     )
     if response.missing:
         pytest.skip("物品档案端点未实现（第 13 天交付）")
-    body = assert_error_response(response, status=422, code="VALIDATION_ERROR", details_required=True)
-    fields = {item["field"] for item in body["details"]}
-    assert any("price" in field for field in fields), f"details 未指向 price：{body['details']}"
+    body = assert_error_response(response, status=422, code="VALIDATION_ERROR")
+    fields = error_field_names(body)
+    assert any("price" in field for field in fields), f"错误未指向 price：{body.get('details')!r}"
 
 
 @pytest.mark.contract

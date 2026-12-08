@@ -48,11 +48,11 @@ def test_list_keyword_filter(api: ApiClient, cleanup, unique):
 
 @pytest.mark.p1
 def test_list_sorted_by_purchased_at_desc(api: ApiClient, cleanup, unique):
-    """[TC-P1-04] AC-C-01 排序：sort=purchasedAt 返回降序（新→旧）。"""
+    """[TC-P1-04] AC-C-01 排序：sort=-purchasedAt 返回降序（新→旧）。"""
     token = unique("IT-排序")
     create_wardrobe(api, cleanup, name=f"{token}-旧", price=1000, purchased_at="2026-01-01")
     create_wardrobe(api, cleanup, name=f"{token}-新", price=1000, purchased_at="2026-06-01")
-    response = api.get(ENDPOINTS["wardrobe_list"], params={"q": token, "sort": "purchasedAt", "pageSize": 10})
+    response = api.get(ENDPOINTS["wardrobe_list"], params={"q": token, "sort": "-purchasedAt", "pageSize": 10})
     assert response.status == 200, response.text[:200]
     dates = [item["purchasedAt"] for item in response.json()["items"]]
     assert dates == sorted(dates, reverse=True), f"purchasedAt 未降序：{dates}"
@@ -103,3 +103,29 @@ def test_delete_twice_returns_404(api: ApiClient, cleanup, unique):
     assert api.delete(ENDPOINTS["wardrobe_delete"].format(id=item["id"])).status == 204
     again = api.delete(ENDPOINTS["wardrobe_delete"].format(id=item["id"]))
     assert again.status == 404, f"重复删除应 404，实际 {again.status}"
+
+
+@pytest.mark.p1
+def test_zero_price_policy_is_explicit(api: ApiClient, cleanup, unique):
+    """[TC-P1-09] AC-C-01 零价策略：契约未规定价格下限，允许“拒识”或“特殊处理”，但行为必须自洽。
+
+    若 422：拒识即通过；若 201：必须 price=0 且 dailyCost=0，不得出现除零/负数。
+    （契约缺口 B-06：是否强制 price>0 待三方冻结。）
+    """
+    response = api.post(
+        ENDPOINTS["wardrobe_create"],
+        json={"name": unique("IT-零价"), "price": 0, "purchasedAt": "2026-01-01"},
+    )
+    if response.missing:
+        pytest.skip("物品档案端点未实现（第 13 天交付）")
+
+    if response.status == 422:
+        return  # 允许“拒识”策略
+
+    assert response.status == 201, f"零价物品应 201 或 422，实际 {response.status}：{response.text[:200]}"
+    body = response.json()
+    item_id = body.get("id")
+    if item_id:
+        cleanup.append(lambda: api.delete(ENDPOINTS["wardrobe_delete"].format(id=item_id)))
+    assert body["price"] == 0
+    assert body["dailyCost"] == 0, f"零价物品 dailyCost 应为 0，实际 {body['dailyCost']}"

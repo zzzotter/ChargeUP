@@ -13,6 +13,7 @@ from itlib.validators import (
     assert_page,
     assert_sorted_desc,
     assert_time_close,
+    error_field_names,
 )
 
 __all__ = [
@@ -34,4 +35,5 @@ __all__ = [
     "assert_page",
     "assert_sorted_desc",
     "assert_time_close",
+    "error_field_names",
 ]

@@ -20,7 +20,7 @@ pytestmark = pytest.mark.ui
 
 
 def _path_in_openapi(api: ApiClient, needle: str) -> list[str]:
-    response = api.get("/openapi.json")
+    response = api.root_get("/openapi.json")
     if response.missing:
         pytest.skip("OpenAPI 未开启（DOCS_ENABLED=false）")
     paths = response.json().get("paths", {})

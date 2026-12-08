@@ -106,26 +106,31 @@ python tools/summarize.py --junit reports/junit.xml --out reports/summary.md
 详见 `docs/03-contract-gaps.md`，当前 5 处，均已用“可配置钩子 + 明确 skip 原因”处理，不阻塞交付：
 
 1. 图片上传端点未定义（R-13）：默认探测 `/wardrobe-items/images`，可用 `--upload-endpoint` 覆盖；
-2. 进入 `COOLING_DOWN` 的触发器未定义：用例按「persuasion → similar」顺序探测，仍无法进入则 skip；
+2. 进入 `COOLING_DOWN` 的触发器未定义：实现已提供 `/cooling`，`ensure_cooling` 优先调用，其次回退 persuasion/similar（契约仍待回写）；
 3. 无可控时钟：48h/到期边界的“恰好 47:59:59 / 48:00:00”需后端提供测试时钟接口（`--clock-endpoint`）；
 4. `ReviewPort` 无对外端点：端口隔离只能从 `PersuasionPort` 侧与“无 review 端点”反向验证；
 5. AI 故障注入未定义：超时/5xx 降级需后端支持 `DEEPSEEK_BASE_URL` 指向黑洞地址或测试用 mock provider。
+
+> 2026-12-08 对测试包做过一次系统性修订（隔离结构断言、修正日期/排序/相似样本、接入 `/cooling` 等），
+> 详见 `docs/06-harness-changelog.md`；修订后基线见 §9。
 
 ## 8. 约定
 
 - 金额单位：分（int）；时间：ISO 8601 带偏移。
 - 分页：`page` 从 1 开始，`pageSize` 默认 20、上限 100。
 - 错误体：`{code, message, details?}`，`details` 为 `[{field, reason}]`（冻结契约 §7.4）。
+- 结构级断言单点化：`details` 等“契约形状”只在 `tests/contracts/test_error_contract.py` 严格断言，
+  其余用例验证状态码/业务码/字段定位，避免一处偏差污染全部行为用例。
 - 所有测试不得依赖执行顺序；`pytest -p no:randomly` 下随机顺序也应稳定。
 
-## 9. 当前基线（2026-11-30，用例编写完成时）
+## 9. 当前基线（2026-12-08，对接 ChargeUP 后端后）
 
 | 场景 | 结果 | 说明 |
 | --- | --- | --- |
-| 用例总数 | **158** | 离线 48 + 契约/功能/安全/UI/E2E 110 |
-| 离线自检 `-m offline` | 48 通过 / 0 失败 | 无需任何交付物 |
-| 对接当前后端（仅 P0 已实现） | 69 通过 / 87 跳过 / **0 失败** | P1/P2 端点 404 → 按“未实现”跳过；P0 冒烟 9 项全通过 |
-| 慢用例 `-m slow --run-slow` | 2 跳过 / 0 失败 | 劝阻端点未实现 |
+| 用例总数 | **161**（另有 slow 2） | 离线 49 + 契约/功能/安全/UI/E2E 112 |
+| 离线自检 `-m offline` | 49 通过 / 0 失败 | 无需任何交付物 |
+| 对接 ChargeUP 后端 | **150 通过 / 2 失败 / 9 跳过** | 失败均为后端契约缺陷（错误结构、劝阻缺 persona），非测试包问题 |
+| 慢用例 `-m slow --run-slow` | 2 通过 / 0 失败 | 8s 降级与耗时上限 |
 | 与后端联调副作用 | 无 | 测试库为临时 SQLite，工作区仅只读引用 |
 
-> 跳过来自 P1/P2 未交付与契约缺口（`docs/03`），**不计为通过**；第 20 天汇总时单列“未验证项”。
+> 9 条跳过全部来自“上传端点未实现（R-13）”，**不计为通过**；测试包自身缺陷已修复，见 `docs/06-harness-changelog.md`。

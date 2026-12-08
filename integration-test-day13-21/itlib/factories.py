@@ -28,7 +28,7 @@ def create_wardrobe(
     *,
     name: str,
     price: int,
-    purchased_at: str = "2026-05-01",
+    purchased_at: str = "2025-01-01",
     first_worn_at: str | None = None,
     image_hash: str | None = None,
     category_id: str | None = None,
@@ -86,12 +86,22 @@ def get_intent(api: ApiClient, intent_id: str) -> dict[str, Any]:
 def ensure_cooling(api: ApiClient, intent_id: str) -> dict[str, Any]:
     """把意图推进到 COOLING_DOWN。
 
-    冻结契约 §7.2 未定义“进入冷静期”的触发器，这里按最可能的顺序探测：
-    已冷却 → persuasion → similar。仍无法进入则 skip 并指向 docs/03-contract-gaps.md。
+    优先使用契约扩展端点 `POST /purchase-intents/{id}/cooling`（实现已提供、OpenAPI 已声明；
+    冻结 §7.2 未单列，见 docs/03-contract-gaps.md #2）；若该端点不存在，再回退到
+    persuasion → similar 探测；仍无法进入则 skip 并指向契约缺口。
     """
     intent = get_intent(api, intent_id)
     if intent.get("status") == "COOLING_DOWN":
         return intent
+
+    cooling = api.post(ENDPOINTS["intent_cooling"].format(id=intent_id))
+    if not cooling.missing:
+        assert cooling.status in (200, 409), (
+            f"进入冷静期失败：{cooling.status} {cooling.text[:200]}"
+        )
+        intent = get_intent(api, intent_id)
+        if intent.get("status") == "COOLING_DOWN":
+            return intent
 
     for name, path in (
         ("persuasion", ENDPOINTS["intent_persuasion"]),

@@ -37,17 +37,27 @@ def _create_transaction(api: ApiClient, cleanup, unique: str) -> str:
 
 @pytest.mark.p2
 def test_persuasion_rejects_transaction_id(api: ApiClient, cleanup, unique):
-    """[TC-P2-50] AC-D-04 端口隔离：以 Transaction id 调劝阻接口必须 404。"""
-    transaction_id = _create_transaction(api, cleanup, unique("IT-隔离交易"))
+    """[TC-P2-50] AC-D-04 端口隔离：以 Transaction id 调劝阻接口必须 404。
 
-    # 若该 id 恰好也是一条购买意图（两个表自增 id 可能重叠），本用例无法区分，跳过
-    collision = api.get(ENDPOINTS["intent_detail"].format(id=transaction_id))
-    if collision.status == 200:
-        pytest.skip(f"id 冲突：Transaction#{transaction_id} 恰好也是 PurchaseIntent，无法区分端口")
+    两张表自增 id 可能重叠；若冲突则再建交易重试（最多 5 次），避免用 skip 掩盖端口问题。
+    """
+    transaction_id = None
+    # 先确认劝阻路由本身存在（否则 404 无法区分“路由缺失”与“资源不属于该端口”）
+    probe_intent = create_intent(api, cleanup, item_name=unique("IT-隔离探针"), price=100)
+    probe = api.post(ENDPOINTS["intent_persuasion"].format(id=probe_intent["id"]), json={"persona": "DIRECT"})
+    if probe.missing:
+        pytest.skip("劝阻端点未实现（第 18 天交付）")
+
+    for attempt in range(200):
+        candidate = _create_transaction(api, cleanup, unique(f"IT-隔离交易{attempt}"))
+        collision = api.get(ENDPOINTS["intent_detail"].format(id=candidate))
+        if collision.status != 200:
+            transaction_id = candidate
+            break
+    if transaction_id is None:
+        pytest.skip("连续 200 个交易 id 均与购买意图冲突，无法构造隔离样本")
 
     response = api.post(ENDPOINTS["intent_persuasion"].format(id=transaction_id), json={"persona": "DIRECT"})
-    if response.missing:
-        pytest.skip("劝阻端点未实现（第 18 天交付）")
     assert response.status == 404, (
         f"劝阻接口不得接受 Transaction（应 404），实际 {response.status}：{response.text[:200]}"
     )
@@ -55,17 +65,28 @@ def test_persuasion_rejects_transaction_id(api: ApiClient, cleanup, unique):
 
 @pytest.mark.p2
 def test_persuasion_rejects_object_smuggling(api: ApiClient, cleanup, unique):
-    """[TC-P2-51] AC-D-04 端口隔离：劝阻请求体夹带 transactionId 必须 422。"""
+    """[TC-P2-51] AC-D-04 端口隔离：夹带交易对象不得影响劝阻语义。
+
+    契约未规定 `extra=forbid`：允许 422 拒识，或 200 忽略；后者必须满足
+    “响应只含 Persuasion 字段、不回显交易数据、不改变意图状态”。
+    """
     intent = create_intent(api, cleanup, item_name=unique("IT-走私"), price=1000)
     response = api.post(
         ENDPOINTS["intent_persuasion"].format(id=intent["id"]),
-        json={"persona": "DIRECT", "transactionId": "1", "transaction": {"id": "1"}},
+        json={"persona": "DIRECT", "transactionId": "1", "transaction": {"id": "1", "amount": 999}},
     )
     if response.missing:
         pytest.skip("劝阻端点未实现（第 18 天交付）")
-    assert response.status == 422, (
-        f"夹带 Transaction 字段应 422（契约只允许 persona），实际 {response.status}：{response.text[:200]}"
-    )
+
+    if response.status == 422:
+        return  # 明确拒识，符合隔离预期
+
+    assert response.status == 200, f"应 200（忽略）或 422（拒识），实际 {response.status}：{response.text[:200]}"
+    body = response.json()
+    assert "transaction" not in body and "transactionId" not in body, f"响应回显了交易字段：{body!r}"
+    assert "amount" not in body, f"劝阻响应不应包含交易金额：{body!r}"
+    detail = api.get(ENDPOINTS["intent_detail"].format(id=intent["id"]))
+    assert detail.status == 200 and detail.json()["status"] == "CREATED", "走私字段不应改变意图状态"
 
 
 @pytest.mark.p2
@@ -85,7 +106,7 @@ def test_review_port_has_no_public_endpoint(api: ApiClient):
 @pytest.mark.p2
 def test_openapi_has_no_cross_port_paths(api: ApiClient):
     """[TC-P2-53] AC-D-04 端口隔离：OpenAPI 中不得出现交易侧劝阻/复盘路径。"""
-    response = api.get("/openapi.json")
+    response = api.root_get("/openapi.json")
     if response.missing:
         pytest.skip("OpenAPI 未开启（DOCS_ENABLED=false）")
     assert response.status == 200

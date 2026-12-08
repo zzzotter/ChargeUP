@@ -17,6 +17,7 @@ from itlib.validators import (
     assert_money,
     assert_no_float_money,
     assert_page,
+    error_field_names,
 )
 
 pytestmark = pytest.mark.contract
@@ -106,12 +107,16 @@ def test_settings_dto_and_modules(api: ApiClient):
 
 @pytest.mark.contract
 def test_intent_invalid_price_error_contract(api: ApiClient):
-    """[TC-P2C-07] AC-D-01 错误体：价格 0 必须 422，details 为 [{field,reason}]。"""
-    response = api.post(ENDPOINTS["intent_create"], json={"itemName": "IT-零元意图", "price": 0})
+    """[TC-P2C-07] AC-D-01 错误语义：负价格 422，且错误能指出 price 字段。
+
+    `details` 结构由 `test_error_contract.py` 单独严格校验；这里只断状态码与字段定位。
+    """
+    response = api.post(ENDPOINTS["intent_create"], json={"itemName": "IT-非法价格意图", "price": -1})
     if response.missing:
         pytest.skip("购买意图端点未实现（第 15 天交付）")
-    body = assert_error_response(response, status=422, code="VALIDATION_ERROR", details_required=True)
-    assert any("price" in entry["field"] for entry in body["details"]), body["details"]
+    body = assert_error_response(response, status=422, code="VALIDATION_ERROR")
+    fields = error_field_names(body)
+    assert any("price" in field for field in fields), f"错误未指向 price：{body.get('details')!r}"
 
 
 @pytest.mark.contract
