@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowDownWideNarrow, ChevronLeft, ChevronRight, Plus, Search, Sparkles } from "lucide-react";
 
+import { FeedbackBanner } from "@/components/wardrobe/feedback-banner";
 import { ModuleDisabledCard } from "@/components/module-gate";
 import {
   Button,
@@ -17,11 +19,13 @@ import {
   Skeleton,
   cx,
 } from "@/components/ui";
-import { ApiError, listWardrobeItems } from "@/lib/api/client";
+import { ApiError, getWardrobeItem, listWardrobeItems } from "@/lib/api/client";
 import type { WardrobeItem } from "@/lib/api/types";
 import { nameOf, useCategories } from "@/lib/categories";
+import { dismissFeedback, feedbackEnabled, isFeedbackDismissed } from "@/lib/feedback";
 import { formatCents } from "@/lib/format";
 import { isModuleEnabled, useModules } from "@/lib/modules";
+import { pickEncouragement } from "@/lib/wardrobe";
 
 type Status = "loading" | "ready" | "error";
 
@@ -44,6 +48,9 @@ function shortDate(iso: string): string {
 export function WardrobeView() {
   const modules = useModules();
   const categories = useCategories();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const savedId = searchParams.get("saved");
 
   const [status, setStatus] = useState<Status>("loading");
   const [error, setError] = useState<string | null>(null);
@@ -55,6 +62,10 @@ export function WardrobeView() {
   const [sort, setSort] = useState<string>("-purchasedAt");
   const [keywordInput, setKeywordInput] = useState("");
   const [keyword, setKeyword] = useState("");
+
+  /** 建档/编辑保存后带 ?saved=<id> 回到列表：展示「日均成本 + 鼓励语」，可一键关闭 */
+  const [feedbackItem, setFeedbackItem] = useState<WardrobeItem | null>(null);
+  const [feedbackVisible, setFeedbackVisible] = useState(true);
 
   const load = useCallback(async () => {
     setStatus("loading");
@@ -80,6 +91,29 @@ export function WardrobeView() {
     if (!isModuleEnabled(modules, "wardrobe")) return;
     void load();
   }, [load, modules]);
+
+  // 只在「模块开启 + 用户没关过反馈」时取一次刚保存的物品
+  useEffect(() => {
+    if (!savedId || !feedbackEnabled(modules) || isFeedbackDismissed()) return;
+    let alive = true;
+    getWardrobeItem(savedId)
+      .then((item) => {
+        if (alive) setFeedbackItem(item);
+      })
+      .catch(() => {
+        /* 反馈不是主流程：取不到就不展示 */
+      });
+    return () => {
+      alive = false;
+    };
+  }, [savedId, modules]);
+
+  function closeFeedback() {
+    setFeedbackItem(null);
+    setFeedbackVisible(false);
+    dismissFeedback();
+    router.replace("/wardrobe");
+  }
 
   const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const isEmpty = status === "ready" && items.length === 0;
@@ -111,6 +145,20 @@ export function WardrobeView() {
           </ButtonLink>
         }
       />
+
+      {feedbackItem && feedbackVisible ? (
+        <FeedbackBanner
+          itemName={feedbackItem.name}
+          dailyCost={feedbackItem.dailyCost}
+          daysSince={feedbackItem.daysSince}
+          text={
+            feedbackItem.firstWornAt
+              ? pickEncouragement(Number(feedbackItem.id) || 3)
+              : "首穿日期还空着，先按 1 天算；补上日期后日均成本会更真实。"
+          }
+          onDismiss={closeFeedback}
+        />
+      ) : null}
 
       <div className="grid items-start gap-3 lg:grid-cols-[1fr_252px]">
         <div className="flex min-w-0 flex-col gap-3">
@@ -329,32 +377,34 @@ function WardrobeCard({
 }) {
   const categoryName = nameOf(categories, item.categoryId);
   return (
-    <article className="lift flex flex-col rounded-md border border-line bg-surface p-3 shadow-1">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h3 className="truncate text-[12px] font-semibold">{item.name}</h3>
-          <p className="mt-0.5 text-[9.5px] text-ink-4">
-            {categoryName ?? "未分类"} · 购入 {shortDate(item.purchasedAt)}
+    <Link href={`/wardrobe/${item.id}`} className="block">
+      <article className="lift flex h-full flex-col rounded-md border border-line bg-surface p-3 shadow-1">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h3 className="truncate text-[12px] font-semibold">{item.name}</h3>
+            <p className="mt-0.5 text-[9.5px] text-ink-4">
+              {categoryName ?? "未分类"} · 购入 {shortDate(item.purchasedAt)}
+            </p>
+          </div>
+          <Chip tone={item.daysSince >= 30 ? "mint" : "default"}>已穿 {item.daysSince} 天</Chip>
+        </div>
+
+        <div className="mt-2.5 rounded-sm bg-mint-50 px-2.5 py-2 text-center">
+          <p className="text-[8.5px] tracking-wide text-mint-ink">日均成本</p>
+          <p className="nums text-[17px] font-bold leading-tight text-mint-ink">
+            {formatCents(item.dailyCost)}
           </p>
         </div>
-        <Chip tone={item.daysSince >= 30 ? "mint" : "default"}>已穿 {item.daysSince} 天</Chip>
-      </div>
 
-      <div className="mt-2.5 rounded-sm bg-mint-50 px-2.5 py-2 text-center">
-        <p className="text-[8.5px] tracking-wide text-mint-ink">日均成本</p>
-        <p className="nums text-[17px] font-bold leading-tight text-mint-ink">
-          {formatCents(item.dailyCost)}
-        </p>
-      </div>
-
-      <div className="mt-2 flex items-center justify-between gap-2 text-[9.5px] text-ink-3">
-        <span className="nums">购入价 {formatCents(item.price)}</span>
-        {item.firstWornAt ? (
-          <span>首穿 {shortDate(item.firstWornAt)}</span>
-        ) : (
-          <span className="text-ink-4">未填首穿 · 按 1 天</span>
-        )}
-      </div>
-    </article>
+        <div className="mt-2 flex items-center justify-between gap-2 text-[9.5px] text-ink-3">
+          <span className="nums">购入价 {formatCents(item.price)}</span>
+          {item.firstWornAt ? (
+            <span>首穿 {shortDate(item.firstWornAt)}</span>
+          ) : (
+            <span className="text-ink-4">未填首穿 · 按 1 天</span>
+          )}
+        </div>
+      </article>
+    </Link>
   );
 }

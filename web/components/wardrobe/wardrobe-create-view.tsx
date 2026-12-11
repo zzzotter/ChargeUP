@@ -19,6 +19,7 @@ import { ApiError, createWardrobeItem, listWardrobeItems } from "@/lib/api/clien
 import type { CategoryWithCount, WardrobeItem } from "@/lib/api/types";
 import { useCategories } from "@/lib/categories";
 import { todayISO } from "@/lib/clock";
+import { dismissFeedback, feedbackEnabled, isFeedbackDismissed } from "@/lib/feedback";
 import { formatCents, parseYuanToCents } from "@/lib/format";
 import { isModuleEnabled, useModules } from "@/lib/modules";
 import {
@@ -89,6 +90,14 @@ export function WardrobeCreateView() {
 
   const [encouragement, setEncouragement] = useState(() => pickEncouragement());
   const [showEncouragement, setShowEncouragement] = useState(true);
+  /** localStorage 只在挂载后读，避免 SSR 与首帧水合不一致 */
+  const [feedbackClosed, setFeedbackClosed] = useState(false);
+
+  useEffect(() => {
+    setFeedbackClosed(isFeedbackDismissed());
+  }, []);
+
+  const feedbackAllowed = feedbackEnabled(modules) && !feedbackClosed && showEncouragement;
 
   /** 已有物品的图片哈希：用于「复用已有存储」提示，一次拉全量（个人账本量级） */
   const [existing, setExisting] = useState<WardrobeItem[]>([]);
@@ -185,7 +194,7 @@ export function WardrobeCreateView() {
 
     setSaving(true);
     try {
-      await createWardrobeItem({
+      const created = await createWardrobeItem({
         name: name.trim(),
         price: priceCents,
         purchasedAt: purchasedIso as string,
@@ -193,7 +202,8 @@ export function WardrobeCreateView() {
         firstWornAt: firstWornIso,
         imageHash,
       });
-      router.push("/wardrobe");
+      // 回到列表并带 ?saved=<id>：列表页展示「日均成本 + 鼓励语」并可一键关闭（§F9 第 5 步）
+      router.push(`/wardrobe?saved=${created.id}`);
       router.refresh();
     } catch (err) {
       if (err instanceof ApiError) {
@@ -438,13 +448,17 @@ export function WardrobeCreateView() {
             ) : null}
           </Card>
 
-          {showEncouragement ? (
+          {feedbackAllowed ? (
             <Card flat className="relative px-4 py-3">
               <button
                 type="button"
-                onClick={() => setShowEncouragement(false)}
+                onClick={() => {
+                  setShowEncouragement(false);
+                  dismissFeedback();
+                }}
                 className="absolute right-2 top-2 text-ink-4 hover:text-ink-2"
                 aria-label="关闭鼓励文案"
+                title="关闭后不再提示"
               >
                 <X size={11} />
               </button>
