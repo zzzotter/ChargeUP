@@ -139,7 +139,7 @@ export function DashboardView() {
         subtitle={`${month} · 支出已剔除转账与退款 · 金额单位「分」`}
         action={
           <div className="flex flex-wrap items-center justify-end gap-2">
-            <label className="flex items-center gap-1.5 rounded-sm border border-line bg-surface px-2 py-1.5 text-[10px] text-ink-2">
+            <label className="flex items-center gap-1.5 rounded-sm border border-line bg-surface px-2 py-1.5 text-[10px] text-ink-2 focus-within:border-coral focus-within:ring-2 focus-within:ring-coral-100">
               <CalendarDays size={11} className="text-ink-4" />
               <input
                 type="month"

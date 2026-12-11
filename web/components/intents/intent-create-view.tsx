@@ -13,6 +13,8 @@ import {
   Card,
   CardHeader,
   Chip,
+  FIELD,
+  fieldClass,
   PageHeader,
   cx,
 } from "@/components/ui";
@@ -27,13 +29,6 @@ import { formatCents, parseYuanToCents } from "@/lib/format";
 import { isModuleEnabled, useModules } from "@/lib/modules";
 
 type Notice = { tone: "ok" | "err"; text: string } | null;
-
-const FIELD =
-  "w-full rounded-sm border border-line bg-surface px-2.5 py-2 text-[12px] text-ink outline-none placeholder:text-ink-4 focus:border-coral focus:ring-2 focus:ring-coral-100";
-
-function fieldClass(error?: string) {
-  return error ? `${FIELD} border-alert-100 ring-1 ring-alert-100` : FIELD;
-}
 
 export function IntentCreateView() {
   const router = useRouter();

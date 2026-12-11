@@ -77,6 +77,14 @@
     color: var(--color-ink);
   }
 
+  /*
+   * 图标统一 Lucide 线性风格，线宽对齐 §2 的 1.75（Lucide 默认 2，偏粗）。
+   * 用 CSS 统一覆盖，避免上百个调用点各写一遍 strokeWidth。
+   */
+  svg.lucide {
+    stroke-width: 1.75;
+  }
+
   ::selection {
     background-color: var(--color-coral-100);
     color: var(--color-ink);

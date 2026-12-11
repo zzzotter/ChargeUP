@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { NotebookPen } from "lucide-react";
+
 import { isActive, NAV_GROUPS } from "@/lib/nav";
 import { isModuleEnabled, useModules } from "@/lib/modules";
 
@@ -24,10 +26,7 @@ export function SideNav({
     <aside className="hidden w-[232px] shrink-0 flex-col border-r border-line bg-surface/60 md:flex">
       <div className="flex items-center gap-2 px-5 pb-3 pt-5">
         <span className="flex h-8 w-8 items-center justify-center rounded-sm bg-coral-50 text-coral">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
-            <rect x="3.6" y="6.4" width="16.8" height="12" rx="2.4" />
-            <path d="M3.6 10h16.8" />
-          </svg>
+          <NotebookPen size={16} strokeWidth={1.7} />
         </span>
         <span className="text-sm font-semibold tracking-tight">
           ledger-guard

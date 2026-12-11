@@ -6,6 +6,20 @@ export function cx(...parts: Array<string | false | null | undefined>) {
   return parts.filter(Boolean).join(" ");
 }
 
+/* ------------------------------------------------------------ 表单控件 */
+
+/**
+ * 统一的输入框 / 下拉 / 文本域样式（§2 反廉价红线：禁止原生未修饰控件——
+ * input / select / date 必须套用统一描边、圆角与聚焦光晕）。
+ * 各页面只引用这里的常量，避免每页各写一份导致漂移。
+ */
+export const FIELD =
+  "w-full rounded-sm border border-line bg-surface px-2.5 py-2 text-[12px] text-ink outline-none placeholder:text-ink-4 focus:border-coral focus:ring-2 focus:ring-coral-100";
+
+export function fieldClass(error?: string) {
+  return error ? `${FIELD} border-alert-100 ring-1 ring-alert-100` : FIELD;
+}
+
 /* ---------------------------------------------------------------- 页头 */
 
 export function PageHeader({

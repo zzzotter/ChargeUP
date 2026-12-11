@@ -339,7 +339,7 @@ export function InboxView() {
                     disabled={!withRule}
                     placeholder="关键词"
                     className={cx(
-                      "w-full rounded-sm border border-line bg-surface px-2 py-1.5 text-[10px] outline-none placeholder:text-ink-4",
+                      "w-full rounded-sm border border-line bg-surface px-2 py-1.5 text-[10px] outline-none placeholder:text-ink-4 focus:border-coral focus:ring-2 focus:ring-coral-100",
                       !withRule && "opacity-50",
                     )}
                   />

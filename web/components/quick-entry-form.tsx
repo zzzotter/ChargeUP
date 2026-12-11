@@ -4,7 +4,7 @@ import Link from "next/link";
 import { type FormEvent, useEffect, useState } from "react";
 import { Check, Clock3, Receipt, TriangleAlert } from "lucide-react";
 
-import { Divider } from "@/components/ui";
+import { Divider, FIELD, fieldClass } from "@/components/ui";
 import { useInboxCount } from "@/components/inbox-count";
 import { ApiError, createTransaction, suggestCategory } from "@/lib/api/client";
 import type { CategorySuggestion, Transaction } from "@/lib/api/types";
@@ -13,13 +13,6 @@ import { todayISO } from "@/lib/clock";
 import { formatCents, parseYuanToCents } from "@/lib/format";
 
 type Errors = { merchant?: string; amount?: string; date?: string };
-
-const FIELD =
-  "w-full rounded-sm border border-line bg-surface px-2.5 py-2 text-[12px] text-ink outline-none placeholder:text-ink-4 focus:border-coral focus:ring-2 focus:ring-coral-100";
-
-function fieldClass(error?: string) {
-  return error ? `${FIELD} border-alert-100 ring-1 ring-alert-100` : FIELD;
-}
 
 export function QuickEntryForm() {
   const categories = useCategories();

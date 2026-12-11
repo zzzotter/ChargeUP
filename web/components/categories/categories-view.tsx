@@ -336,7 +336,7 @@ export function CategoriesView() {
                   value={ruleCategoryId}
                   onChange={(event) => setRuleCategoryId(event.target.value)}
                   aria-label="规则目标分类"
-                  className="rounded-sm border border-line bg-surface px-2 py-1.5 text-[10px] text-ink-2 outline-none"
+                  className="rounded-sm border border-line bg-surface px-2 py-1.5 text-[10px] text-ink-2 outline-none focus:border-coral focus:ring-2 focus:ring-coral-100"
                 >
                   {categories.map((category) => (
                     <option key={category.id} value={category.id}>

@@ -52,7 +52,7 @@ export function LedgerFilterBar({
 
   return (
     <Card flat className="flex flex-wrap items-center gap-2 px-2.5 py-2">
-      <label className="flex items-center gap-1.5 rounded-sm border border-line bg-surface px-2 py-1.5 text-[10px] text-ink-2">
+      <label className="flex items-center gap-1.5 rounded-sm border border-line bg-surface px-2 py-1.5 text-[10px] text-ink-2 focus-within:border-coral focus-within:ring-2 focus-within:ring-coral-100">
         <CalendarDays size={11} className="text-ink-4" />
         <input
           type="month"
@@ -82,7 +82,7 @@ export function LedgerFilterBar({
           value={value.categoryId}
           aria-label="分类"
           onChange={(event) => onChange({ categoryId: event.target.value as LedgerFilters["categoryId"] })}
-          className="appearance-none rounded-sm border border-line bg-surface py-1.5 pl-2.5 pr-6 text-[10px] text-ink-2 outline-none"
+          className="appearance-none rounded-sm border border-line bg-surface py-1.5 pl-2.5 pr-6 text-[10px] text-ink-2 outline-none focus:border-coral focus:ring-2 focus:ring-coral-100"
         >
           <option value="ALL">全部分类</option>
           {categories.map((category) => (
@@ -95,7 +95,7 @@ export function LedgerFilterBar({
         <ChevronDown size={11} className="pointer-events-none absolute right-2 text-ink-4" />
       </label>
 
-      <label className="flex min-w-[110px] flex-1 items-center gap-1.5 rounded-sm border border-line bg-surface px-2 py-1.5 text-[10px]">
+      <label className="flex min-w-[110px] flex-1 items-center gap-1.5 rounded-sm border border-line bg-surface px-2 py-1.5 text-[10px] focus-within:border-coral focus-within:ring-2 focus-within:ring-coral-100">
         <Search size={11} className="text-ink-4" />
         <input
           value={keyword}

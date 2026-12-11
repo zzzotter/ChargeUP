@@ -15,6 +15,7 @@ import {
   Chip,
   EmptyState,
   ErrorState,
+  FIELD,
   PageHeader,
   Skeleton,
   cx,
@@ -37,8 +38,6 @@ const SORTS = [
   { value: "-dailyCost", label: "日均成本" },
   { value: "category", label: "分类" },
 ] as const;
-
-const SORT_FIELD = "w-full rounded-sm border border-line bg-surface px-2.5 py-2 text-[12px] text-ink outline-none focus:border-coral focus:ring-2 focus:ring-coral-100";
 
 /** ISO 时间 → "10-12" */
 function shortDate(iso: string): string {
@@ -181,7 +180,7 @@ export function WardrobeView() {
                     value={keywordInput}
                     onChange={(event) => setKeywordInput(event.target.value)}
                     placeholder="按物品名称搜索"
-                    className={cx(SORT_FIELD, "pl-7")}
+                    className={cx(FIELD, "pl-7")}
                   />
                 </label>
                 <Button variant="ghost" type="submit">
@@ -209,7 +208,7 @@ export function WardrobeView() {
                     setSort(event.target.value);
                     setPage(1);
                   }}
-                  className={cx(SORT_FIELD, "w-auto py-1.5")}
+                  className={cx(FIELD, "w-auto py-1.5")}
                 >
                   {SORTS.map((option) => (
                     <option key={option.value} value={option.value}>

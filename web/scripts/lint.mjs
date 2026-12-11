@@ -11,6 +11,8 @@
  *  3. 禁止只接受 .csv 的扩展名校验（微信导出是 .xlsx）—— F-05
  *  4. 禁止两阶段导入残留（commitCsvImport / imports/csv/commit）—— F-01
  *  5. 禁止 spinner 动画（设计基线要求 skeleton shimmer）—— AC-F-03
+ *  6. 禁止硬编码十六进制色值（只允许 globals.css 的令牌）—— §2
+ *  7. 禁止 emoji 充当图标（统一 lucide-react）—— §2
  *
  * 用法：node scripts/lint.mjs [--quiet]
  * 退出码：0 通过；1 发现违规。
@@ -49,6 +51,16 @@ const RULES = [
     id: "no-spinner",
     message: "禁止 spinner 动画：加载态统一用 skeleton shimmer（AC-F-03）",
     test: (line) => /animate-spin/.test(line),
+  },
+  {
+    id: "no-hex-color",
+    message: "禁止硬编码色值：颜色只能引用 globals.css 的令牌（§2）",
+    test: (line) => /#[0-9a-fA-F]{3,8}\b/.test(line),
+  },
+  {
+    id: "no-emoji-icon",
+    message: "禁止用 emoji 充当图标：请使用 lucide-react（§2）",
+    test: (line) => /\p{Extended_Pictographic}/u.test(line),
   },
 ];
 
