@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Hourglass, Plus, ShieldCheck, Target, TriangleAlert } from "lucide-react";
 
@@ -275,7 +276,7 @@ export function IntentsView() {
           )}
 
           <p className="text-[9px] leading-relaxed text-ink-4">
-            状态机不可逆：待开始 → 冷静中 → 已决策（延期只改截止时间，不改状态）。冷静期倒计时与买下 / 放弃 / 延期操作在第 16 天实现。
+            状态机不可逆：待开始 → 冷静中 → 已决策（延期只改截止时间，不改状态）。点任意意图进入详情，可看秒级倒计时并做买下 / 放弃 / 延期决定；到期提醒仅在站内展示。
           </p>
         </>
       ) : null}
@@ -325,7 +326,12 @@ function IntentRow({
     <div className="flex flex-wrap items-center gap-2 px-3.5 py-3">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-1.5">
-          <h3 className="truncate text-[11.5px] font-semibold">{intent.itemName}</h3>
+          <Link
+            href={`/intents/${intent.id}`}
+            className="truncate text-[11.5px] font-semibold hover:underline"
+          >
+            {intent.itemName}
+          </Link>
           <Chip tone={GROUP_TONE[group]}>{INTENT_GROUP_LABEL[group]}</Chip>
           {intent.deferredOnce ? <Chip tone="lilac">已延期一次</Chip> : null}
         </div>
@@ -363,15 +369,21 @@ function IntentRow({
             {busy ? "处理中…" : "进入冷静期"}
           </Button>
         ) : group === "AWAITING" ? (
-          <span className="flex items-center gap-1 text-[9px] font-semibold text-warn-ink">
+          <Link
+            href={`/intents/${intent.id}`}
+            className="press flex items-center gap-1 rounded-pill border border-warn-100 bg-warn-50 px-2.5 py-1 text-[10px] font-semibold text-warn-ink hover:bg-warn-100/60"
+          >
             <TriangleAlert size={10} />
-            待决策
-          </span>
+            去决策
+          </Link>
         ) : (
-          <span className="flex items-center gap-1 text-[9px] text-ink-4">
+          <Link
+            href={`/intents/${intent.id}`}
+            className="flex items-center gap-1 text-[9.5px] text-ink-3 underline decoration-dotted underline-offset-2"
+          >
             <Target size={10} />
-            冷静中
-          </span>
+            查看
+          </Link>
         )}
       </div>
     </div>

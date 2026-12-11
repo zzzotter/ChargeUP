@@ -95,3 +95,34 @@ export function decisionLabel(intent: PurchaseIntent): string | null {
   if (intent.decision === "DEFERRED") return "已延期（仅一次）";
   return null;
 }
+
+/* ------------------------------------------------------------ 冷静期与决策 */
+
+/** 只有冷静期中的意图可以决策（后端同样约束，否则 409） */
+export function canDecide(intent: PurchaseIntent): boolean {
+  return intent.status === "COOLING_DOWN";
+}
+
+/** 延期仅一次，且必须处于冷静期 */
+export function canDefer(intent: PurchaseIntent): boolean {
+  return canDecide(intent) && !intent.deferredOnce;
+}
+
+/** 倒计时展示：毫秒 → { days, clock: "HH:MM:SS" }；已结束返回 0 与全零 */
+export function formatCountdown(remainingMs: number): { days: number; clock: string } {
+  const total = Math.max(0, Math.floor(remainingMs / 1000));
+  const days = Math.floor(total / 86_400);
+  const hours = Math.floor((total % 86_400) / 3_600);
+  const minutes = Math.floor((total % 3_600) / 60);
+  const seconds = total % 60;
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return { days, clock: `${pad(hours)}:${pad(minutes)}:${pad(seconds)}` };
+}
+
+/** 决策后的下一步提示：买下不自动记账（Q6），给出去快捷填写的指引 */
+export function decisionNextStep(intent: PurchaseIntent): string | null {
+  if (intent.decision === "BOUGHT") return "买下不会自动记账，需要的话去「快捷填写」补一笔。";
+  if (intent.decision === "ABANDONED") return "这笔钱省下来了，已计入拦截率与省下金额。";
+  if (intent.decision === "DEFERRED") return "已延期 48 小时，到期后仍需做最终决定。";
+  return null;
+}

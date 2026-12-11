@@ -420,3 +420,23 @@ export function getPurchaseIntent(id: string): Promise<PurchaseIntent> {
 export function startIntentCooling(id: string): Promise<PurchaseIntent> {
   return request<PurchaseIntent>(`/purchase-intents/${id}/cooling`, { method: "POST" });
 }
+
+/**
+ * 决策（§7.2）：body `{decision}`。
+ * 买下 / 放弃会把状态置为 DECIDED；延期等价于调用 defer（一次性）。
+ * 非法流转返回 409 INVALID_STATE_TRANSITION。
+ */
+export function decideIntent(
+  id: string,
+  decision: "BOUGHT" | "ABANDONED" | "DEFERRED",
+): Promise<PurchaseIntent> {
+  return request<PurchaseIntent>(`/purchase-intents/${id}/decision`, {
+    method: "POST",
+    body: JSON.stringify({ decision }),
+  });
+}
+
+/** 延期 48 小时（§7.2）：仅 COOLING_DOWN 可用，二次延期返回 409 */
+export function deferIntent(id: string): Promise<PurchaseIntent> {
+  return request<PurchaseIntent>(`/purchase-intents/${id}/defer`, { method: "POST" });
+}

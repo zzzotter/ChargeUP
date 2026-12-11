@@ -5,8 +5,12 @@ import {
   abandonedSavings,
   awaitingCount,
   averageCoolingHours,
+  canDecide,
+  canDefer,
   decisionLabel,
+  decisionNextStep,
   filterByGroup,
+  formatCountdown,
   formatRemaining,
   groupOf,
   interceptionRate,
@@ -117,4 +121,29 @@ test("决策文案与枚举一致", () => {
   assert.equal(decisionLabel(makeIntent({ decision: "ABANDONED" })), "已放弃");
   assert.equal(decisionLabel(makeIntent({ decision: "DEFERRED" })), "已延期（仅一次）");
   assert.equal(decisionLabel(makeIntent({ decision: null })), null);
+});
+
+test("可决策 / 可延期：只有冷静期中可操作", () => {
+  assert.equal(canDecide(makeIntent({ status: "CREATED" })), false);
+  assert.equal(canDecide(makeIntent({ status: "COOLING_DOWN" })), true);
+  assert.equal(canDecide(makeIntent({ status: "DECIDED", decision: "BOUGHT" })), false);
+
+  assert.equal(canDefer(makeIntent({ status: "COOLING_DOWN", deferredOnce: false })), true);
+  assert.equal(canDefer(makeIntent({ status: "COOLING_DOWN", deferredOnce: true })), false);
+  assert.equal(canDefer(makeIntent({ status: "CREATED" })), false);
+});
+
+test("倒计时格式化：天 + HH:MM:SS，归零后不出现负数", () => {
+  const oneDay = 24 * 3600 * 1000;
+  assert.deepEqual(formatCountdown(oneDay + 3_723_000), { days: 1, clock: "01:02:03" });
+  assert.deepEqual(formatCountdown(59_000), { days: 0, clock: "00:00:59" });
+  assert.deepEqual(formatCountdown(0), { days: 0, clock: "00:00:00" });
+  assert.deepEqual(formatCountdown(-5000), { days: 0, clock: "00:00:00" });
+});
+
+test("决策后的下一步提示", () => {
+  assert.match(decisionNextStep(makeIntent({ decision: "BOUGHT" })) ?? "", /快捷填写/);
+  assert.match(decisionNextStep(makeIntent({ decision: "ABANDONED" })) ?? "", /省下/);
+  assert.match(decisionNextStep(makeIntent({ decision: "DEFERRED" })) ?? "", /48 小时/);
+  assert.equal(decisionNextStep(makeIntent({ decision: null })), null);
 });

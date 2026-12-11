@@ -1140,3 +1140,39 @@ export function startIntentCooling(id: string): PurchaseIntent {
   record.coolingEndsAt = new Date(Date.now() + COOLING_HOURS * HOUR_MS).toISOString();
   return intentView(record);
 }
+
+/** 延期 48 小时：仅冷静期中、且只能用一次（与后端 defer 同规则） */
+export function deferIntent(id: string): PurchaseIntent {
+  const record = INTENTS.find((item) => item.id === id);
+  if (!record) throw new StoreError(404, "NOT_FOUND", "购买意图不存在");
+  if (record.status !== "COOLING_DOWN") {
+    throw new StoreError(409, "INVALID_STATE_TRANSITION", "只有冷静期中的意图可以延期");
+  }
+  if (record.deferredOnce) {
+    throw new StoreError(409, "INVALID_STATE_TRANSITION", "延期仅可使用一次");
+  }
+  const base = Math.max(Date.now(), Date.parse(record.coolingEndsAt ?? "") || 0);
+  record.coolingEndsAt = new Date(base + COOLING_HOURS * HOUR_MS).toISOString();
+  record.deferredOnce = true;
+  return intentView(record);
+}
+
+/** 决策：买下 / 放弃会把状态置为 DECIDED；DEFERRED 等价于延期（一次性） */
+export function decideIntent(
+  id: string,
+  decision: "BOUGHT" | "ABANDONED" | "DEFERRED",
+): PurchaseIntent {
+  const record = INTENTS.find((item) => item.id === id);
+  if (!record) throw new StoreError(404, "NOT_FOUND", "购买意图不存在");
+  if (record.status === "DECIDED") {
+    throw new StoreError(409, "INVALID_STATE_TRANSITION", "该意图已完成决策");
+  }
+  if (record.status !== "COOLING_DOWN") {
+    throw new StoreError(409, "INVALID_STATE_TRANSITION", "意图尚未进入冷静期，不能直接决策");
+  }
+  if (decision === "DEFERRED") return deferIntent(id);
+
+  record.decision = decision;
+  record.status = "DECIDED";
+  return intentView(record);
+}
