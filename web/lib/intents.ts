@@ -126,3 +126,66 @@ export function decisionNextStep(intent: PurchaseIntent): string | null {
   if (intent.decision === "DEFERRED") return "已延期 48 小时，到期后仍需做最终决定。";
   return null;
 }
+
+/* ---------------------------------------------------------------- 相似物品 */
+
+/** 与后端 `_NAME_CLEAN` 一致：去掉空白、连接符、中英文标点后再比较 */
+const NAME_NOISE = /[\s\-_/·.,，。()（）\[\]【】]+/g;
+
+export function normalizeIntentName(text: string): string {
+  return (text || "").replace(NAME_NOISE, "").toLowerCase();
+}
+
+function bigrams(text: string): Set<string> {
+  if (!text) return new Set();
+  if (text.length === 1) return new Set([text]);
+  const grams = new Set<string>();
+  for (let index = 0; index < text.length - 1; index += 1) {
+    grams.add(text.slice(index, index + 2));
+  }
+  return grams;
+}
+
+/** 名称相似度：字符二元组 Jaccard；完全相同为 1 */
+export function nameSimilarity(left: string, right: string): number {
+  const a = normalizeIntentName(left);
+  const b = normalizeIntentName(right);
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const gramsA = bigrams(a);
+  const gramsB = bigrams(b);
+  const union = new Set([...gramsA, ...gramsB]);
+  if (union.size === 0) return 0;
+  let intersection = 0;
+  for (const gram of gramsA) if (gramsB.has(gram)) intersection += 1;
+  return intersection / union.size;
+}
+
+/** 价格接近度：差值占较大值的比例取反 */
+export function priceSimilarity(leftCents: number, rightCents: number): number {
+  if (leftCents <= 0 || rightCents <= 0) return leftCents === rightCents ? 1 : 0;
+  return 1 - Math.min(1, Math.abs(leftCents - rightCents) / Math.max(leftCents, rightCents));
+}
+
+/** 综合相似度：名称 0.8 + 价格 0.2，保留四位小数（与后端一致） */
+export function similarityScore(
+  leftName: string,
+  leftPrice: number,
+  rightName: string,
+  rightPrice: number,
+): number {
+  const score = 0.8 * nameSimilarity(leftName, rightName) + 0.2 * priceSimilarity(leftPrice, rightPrice);
+  return Math.round(score * 10_000) / 10_000;
+}
+
+/** 相似度分档文案：同款不同代 / 视觉相似 / 参考同类 */
+export function similarityLabel(score: number): string {
+  if (score >= 0.8) return "同款不同代";
+  if (score >= 0.55) return "视觉相似";
+  return "参考同类";
+}
+
+/** 0.4231 → "42%" */
+export function formatSimilarity(score: number): string {
+  return `${Math.round(Math.max(0, Math.min(1, score)) * 100)}%`;
+}

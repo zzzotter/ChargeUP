@@ -12,8 +12,14 @@ import {
   filterByGroup,
   formatCountdown,
   formatRemaining,
+  formatSimilarity,
   groupOf,
   interceptionRate,
+  nameSimilarity,
+  normalizeIntentName,
+  priceSimilarity,
+  similarityLabel,
+  similarityScore,
 } from "../lib/intents.ts";
 import type { PurchaseIntent } from "../lib/api/types.ts";
 
@@ -146,4 +152,39 @@ test("决策后的下一步提示", () => {
   assert.match(decisionNextStep(makeIntent({ decision: "ABANDONED" })) ?? "", /省下/);
   assert.match(decisionNextStep(makeIntent({ decision: "DEFERRED" })) ?? "", /48 小时/);
   assert.equal(decisionNextStep(makeIntent({ decision: null })), null);
+});
+
+test("名称归一化：去掉空白与中英文标点", () => {
+  assert.equal(normalizeIntentName(" Sony   WH-1000XM5 "), "sonywh1000xm5");
+  assert.equal(normalizeIntentName("降噪耳机（二代）"), "降噪耳机二代");
+});
+
+test("名称相似度：同名为 1，无交集为 0", () => {
+  assert.equal(nameSimilarity("降噪耳机", "降噪耳机"), 1);
+  assert.equal(nameSimilarity("降噪耳机", "机械键盘"), 0);
+  // 降噪耳机 → {降噪, 噪耳, 耳机}；无线降噪耳机 → {无线, 线降, 降噪, 噪耳, 耳机}
+  assert.equal(nameSimilarity("降噪耳机", "无线降噪耳机"), 3 / 5);
+});
+
+test("价格接近度：相等为 1，差一半为 0.5", () => {
+  assert.equal(priceSimilarity(10000, 10000), 1);
+  assert.equal(priceSimilarity(10000, 5000), 0.5);
+  assert.equal(priceSimilarity(0, 0), 1);
+  assert.equal(priceSimilarity(0, 100), 0);
+});
+
+test("综合相似度：名称 0.8 + 价格 0.2（与后端同口径）", () => {
+  const score = similarityScore("降噪耳机", 189900, "无线降噪耳机", 99900);
+  const expected = Math.round((0.8 * 0.6 + 0.2 * (1 - 90000 / 189900)) * 10_000) / 10_000;
+  assert.equal(score, expected);
+  assert.equal(similarityScore("降噪耳机", 100, "降噪耳机", 100), 1);
+});
+
+test("相似度分档与百分比展示", () => {
+  assert.equal(similarityLabel(0.9), "同款不同代");
+  assert.equal(similarityLabel(0.55), "视觉相似");
+  assert.equal(similarityLabel(0.31), "参考同类");
+  assert.equal(formatSimilarity(0.4231), "42%");
+  assert.equal(formatSimilarity(0), "0%");
+  assert.equal(formatSimilarity(1), "100%");
 });

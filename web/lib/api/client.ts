@@ -23,6 +23,7 @@ import type {
   Page,
   PurchaseIntent,
   RuleTestResult,
+  SimilarMatch,
   Transaction,
   TransactionPatch,
   TrendPoint,
@@ -439,4 +440,12 @@ export function decideIntent(
 /** 延期 48 小时（§7.2）：仅 COOLING_DOWN 可用，二次延期返回 409 */
 export function deferIntent(id: string): Promise<PurchaseIntent> {
   return request<PurchaseIntent>(`/purchase-intents/${id}/defer`, { method: "POST" });
+}
+
+/**
+ * 相似物品（§7.2）：元数据粗筛 + CLIP 精排。
+ * 当前后端用「名称二元组 Jaccard + 价格接近度」打分；返回按相似度降序、最多 10 条。
+ */
+export function findSimilarItems(id: string): Promise<SimilarMatch[]> {
+  return request<SimilarMatch[]>(`/purchase-intents/${id}/similar`, { method: "POST" });
 }

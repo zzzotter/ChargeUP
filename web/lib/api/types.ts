@@ -371,3 +371,16 @@ export type IntentQuery = {
   page?: number;
   pageSize?: number;
 };
+
+/** POST /purchase-intents/{id}/similar 的返回项（§7.4 SimilarMatch） */
+export type SimilarMatch = {
+  itemId: string;
+  name: string;
+  /** 0..1 */
+  similarity: number;
+  /** 日均成本（整数分），口径为购入价 ÷ 购入至今的天数 */
+  dailyCost: number;
+  purchasedAt: string;
+  /** 后端扩展：物品所属分类 */
+  categoryId?: string | null;
+};

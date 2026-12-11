@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { Check, Hourglass, ImageIcon, Link2, Sparkles, Target } from "lucide-react";
+import { useCallback, useState } from "react";
+import { Check, ChevronRight, Hourglass, ImageIcon, Link2, Sparkles, Target } from "lucide-react";
 
+import { SimilarList, type SimilarStatus } from "@/components/intents/similar-list";
 import { ModuleDisabledCard } from "@/components/module-gate";
 import {
   Button,
@@ -15,7 +16,13 @@ import {
   PageHeader,
   cx,
 } from "@/components/ui";
-import { ApiError, createPurchaseIntent } from "@/lib/api/client";
+import {
+  ApiError,
+  createPurchaseIntent,
+  findSimilarItems,
+  startIntentCooling,
+} from "@/lib/api/client";
+import type { PurchaseIntent, SimilarMatch } from "@/lib/api/types";
 import { formatCents, parseYuanToCents } from "@/lib/format";
 import { isModuleEnabled, useModules } from "@/lib/modules";
 
@@ -40,6 +47,13 @@ export function IntentCreateView() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<Notice>(null);
   const [saving, setSaving] = useState(false);
+
+  /** 保存后的意图；有值即进入「相似匹配」步骤（F10 第 3–4 步） */
+  const [created, setCreated] = useState<PurchaseIntent | null>(null);
+  const [similarStatus, setSimilarStatus] = useState<SimilarStatus>("idle");
+  const [matches, setMatches] = useState<SimilarMatch[]>([]);
+  const [similarError, setSimilarError] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
 
   const priceCents = parseYuanToCents(priceInput);
   // 按 48 小时冷静期估算「每天多花多少钱」，帮用户在录入时就看清成本
@@ -68,16 +82,16 @@ export function IntentCreateView() {
 
     setSaving(true);
     try {
-      await createPurchaseIntent({
+      const intent = await createPurchaseIntent({
         itemName: itemName.trim(),
         price: priceCents,
         imageUrl: imageUrl.trim() || null,
         link: link.trim() || null,
         reason: reason.trim() || null,
       });
-      // 初始状态 CREATED；进入冷静期在列表行内完成（F10 第 5 步）
-      router.push("/intents");
-      router.refresh();
+      // 初始状态 CREATED；紧接着触发相似度检测（F10 第 3 步），结果并置在右侧
+      setCreated(intent);
+      void loadSimilar(intent.id);
     } catch (error) {
       if (error instanceof ApiError) {
         const mapped: Record<string, string> = {};
@@ -89,7 +103,43 @@ export function IntentCreateView() {
       } else {
         setNotice({ tone: "err", text: "保存失败，请稍后重试" });
       }
+    } finally {
       setSaving(false);
+    }
+  }
+
+  const loadSimilar = useCallback(async (intentId: string) => {
+    setSimilarStatus("loading");
+    setSimilarError(null);
+    try {
+      const found = await findSimilarItems(intentId);
+      setMatches(found);
+      setSimilarStatus("ready");
+    } catch (error) {
+      // 比对失败不阻塞创建（F10 降级）：只提示「暂无法比对」，仍可继续
+      setSimilarStatus("error");
+      setSimilarError(
+        error instanceof ApiError
+          ? `${error.message}　可以先去列表，之后再回看。`
+          : "暂无法比对，不影响继续记录与决策。",
+      );
+    }
+  }, []);
+
+  async function handleStartCooling() {
+    if (!created) return;
+    setStarting(true);
+    setNotice(null);
+    try {
+      await startIntentCooling(created.id);
+      router.push(`/intents/${created.id}`);
+      router.refresh();
+    } catch (error) {
+      setNotice({
+        tone: "err",
+        text: error instanceof ApiError ? error.message : "进入冷静期失败，请稍后重试",
+      });
+      setStarting(false);
     }
   }
 
@@ -98,6 +148,113 @@ export function IntentCreateView() {
       <div className="flex flex-col gap-4">
         <PageHeader title="新建意图" subtitle="P2 消费干预" />
         <ModuleDisabledCard moduleKey="intents" />
+      </div>
+    );
+  }
+
+  // F10 第 3–5 步：保存成功 → 相似度检测结果并置右侧 → 用户决定是否进入冷静期
+  if (created) {
+    return (
+      <div className="flex flex-col gap-4">
+        <PageHeader
+          title="已记录，先看看有没有相似的"
+          subtitle={`${created.itemName} · ${formatCents(created.price)} · 待开始`}
+          action={
+            <Link
+              href="/intents"
+              className="text-[10px] text-ink-2 underline decoration-dotted underline-offset-2"
+            >
+              返回意图列表
+            </Link>
+          }
+        />
+
+        {notice ? (
+          <p
+            className={cx(
+              "rounded-sm border px-3 py-2 text-[10px]",
+              notice.tone === "ok"
+                ? "border-mint-100 bg-mint-50 text-mint-ink"
+                : "border-alert-100 bg-alert-50 text-alert-ink",
+            )}
+          >
+            {notice.text}
+          </p>
+        ) : null}
+
+        <div className="grid items-start gap-3 lg:grid-cols-[1fr_320px]">
+          <div className="flex flex-col gap-3">
+            <Card className="p-4">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Chip tone="mint">
+                  <Check size={10} />
+                  已保存
+                </Chip>
+                <Chip tone="lilac">待开始</Chip>
+              </div>
+              <h2 className="mt-2 text-[13px] font-semibold">{created.itemName}</h2>
+              <p className="nums mt-1 text-[19px] font-bold leading-tight">
+                {formatCents(created.price)}
+              </p>
+              <p className="mt-2 text-[9.5px] leading-relaxed text-ink-4">
+                接下来：进入 48 小时冷静期 → 到期看相似物品与劝阻 → 做最终决定。
+              </p>
+
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <Button
+                  variant="primary"
+                  onClick={() => void handleStartCooling()}
+                  className={cx(starting && "pointer-events-none opacity-60")}
+                >
+                  <Hourglass size={12} />
+                  {starting ? "处理中…" : "进入冷静期 48 小时"}
+                </Button>
+                <ButtonLink href={`/intents/${created.id}`} variant="ghost">
+                  先看详情
+                  <ChevronRight size={11} />
+                </ButtonLink>
+                <ButtonLink href="/intents" variant="ghost">
+                  返回列表
+                </ButtonLink>
+              </div>
+            </Card>
+
+            <Card flat>
+              <CardHeader title="还没开始计时" />
+              <p className="px-4 pb-4 text-[9px] leading-relaxed text-ink-4">
+                意图已保存为「待开始」。不进入冷静期也可以，但不会开始 48 小时倒计时；
+                之后在列表或详情页随时可以点「进入冷静期」。
+              </p>
+            </Card>
+          </div>
+
+          <div className="flex flex-col gap-3">
+            <SimilarList
+              status={similarStatus}
+              matches={matches}
+              error={similarError}
+              onRetry={() => void loadSimilar(created.id)}
+              title="相似物品对比"
+              hint={
+                similarStatus === "ready"
+                  ? matches.length > 0
+                    ? `衣橱里找到 ${matches.length} 件相似物品`
+                    : "衣橱里没有相似物品"
+                  : undefined
+              }
+            />
+
+            <Card flat>
+              <CardHeader title="怎么读这个列表" />
+              <ul className="flex flex-col gap-1.5 px-4 pb-4 text-[9px] leading-relaxed text-ink-4">
+                <li>· 相似度 = 名称相似 × 0.8 + 价格接近度 × 0.2，低于 30% 不展示。</li>
+                <li>· 「同款不同代」说明你可能已经有这件东西，先看日均成本。</li>
+                <li>· 日均成本按「购入价 ÷ 购入至今的天数」计算，可与其他物品横向对比。</li>
+                <li>· 比对失败只提示「暂无法比对」，不阻塞创建与后续决策。</li>
+              </ul>
+            </Card>
+          </div>
+        </div>
       </div>
     );
   }

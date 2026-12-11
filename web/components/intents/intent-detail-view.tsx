@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { Countdown } from "@/components/intents/countdown";
+import { SimilarList, type SimilarStatus } from "@/components/intents/similar-list";
 import { ModuleDisabledCard } from "@/components/module-gate";
 import {
   Button,
@@ -31,10 +32,11 @@ import {
   ApiError,
   decideIntent,
   deferIntent,
+  findSimilarItems,
   getPurchaseIntent,
   startIntentCooling,
 } from "@/lib/api/client";
-import type { PurchaseIntent } from "@/lib/api/types";
+import type { PurchaseIntent, SimilarMatch } from "@/lib/api/types";
 import { formatCents } from "@/lib/format";
 import {
   canDecide,
@@ -81,12 +83,39 @@ export function IntentDetailView({ id }: { id: string }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<Choice | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
+  /** 相似物品（W15 决策依据）；失败只提示「暂无法比对」，不影响决策 */
+  const [similarStatus, setSimilarStatus] = useState<SimilarStatus>("idle");
+  const [matches, setMatches] = useState<SimilarMatch[]>([]);
+  const [similarError, setSimilarError] = useState<string | null>(null);
   /** 进度条依赖当前时间：挂载后再算，避免 SSR 与浏览器时钟差造成水合告警 */
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  const loadSimilar = useCallback(async () => {
+    setSimilarStatus("loading");
+    setSimilarError(null);
+    try {
+      setMatches(await findSimilarItems(id));
+      setSimilarStatus("ready");
+    } catch (error) {
+      setSimilarStatus("error");
+      setSimilarError(
+        error instanceof ApiError
+          ? `${error.message}　暂无法比对，不影响你做决定。`
+          : "暂无法比对，不影响你做决定。",
+      );
+    }
+  }, [id]);
+
+  const intentsEnabled = isModuleEnabled(modules, "intents");
+
+  useEffect(() => {
+    if (!intentsEnabled) return;
+    void loadSimilar();
+  }, [intentsEnabled, loadSimilar]);
 
   const reload = useCallback(() => setReloadKey((key) => key + 1), []);
 
@@ -448,6 +477,21 @@ export function IntentDetailView({ id }: { id: string }) {
               ) : null}
             </div>
           </Card>
+
+          <SimilarList
+            status={similarStatus}
+            matches={matches}
+            error={similarError}
+            onRetry={() => void loadSimilar()}
+            title="相似物品对比"
+            hint={
+              similarStatus === "ready"
+                ? matches.length > 0
+                  ? `衣橱里找到 ${matches.length} 件相似物品`
+                  : "衣橱里没有相似物品"
+                : undefined
+            }
+          />
         </div>
 
         <div className="flex flex-col gap-3">

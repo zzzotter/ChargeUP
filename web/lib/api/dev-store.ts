@@ -26,6 +26,7 @@ import type {
   Page,
   PurchaseIntent,
   RuleTestResult,
+  SimilarMatch,
   Transaction,
   TransactionPatch,
   TrendPoint,
@@ -37,7 +38,8 @@ import type {
   IntentQuery,
 } from "@/lib/api/types";
 import { SEED_TRANSACTIONS } from "@/lib/fixtures";
-import { dailyCostCents, daysSince, firstWornIsValid } from "@/lib/wardrobe";
+import { dailyCostCents, dateDiffDays, daysSince, firstWornIsValid } from "@/lib/wardrobe";
+import { similarityScore } from "@/lib/intents";
 import { todayISO } from "@/lib/clock";
 
 export class StoreError extends Error {
@@ -773,6 +775,17 @@ const WARDROBE: WardrobeRecord[] = [
     imageHash: null,
     deletedAt: null,
   },
+  {
+    // 与示例意图「降噪耳机」相似，用于演示第 17 天的匹配列表
+    id: "w4",
+    name: "无线降噪耳机",
+    price: 99900,
+    purchasedAt: "2026-09-01T00:00:00+08:00",
+    firstWornAt: "2026-09-03T00:00:00+08:00",
+    categoryId: "shopping",
+    imageHash: null,
+    deletedAt: null,
+  },
 ];
 
 let wardrobeSequence = 100;
@@ -1175,4 +1188,30 @@ export function decideIntent(
   record.decision = decision;
   record.status = "DECIDED";
   return intentView(record);
+}
+
+/**
+ * 相似物品：与后端 `_score_item` 同口径——名称二元组 Jaccard × 0.8 + 价格接近度 × 0.2，
+ * 低于 0.3 视为不相似；日均成本按「购入价 ÷ 购入至今的天数」计算。
+ */
+export function findSimilarItems(intentId: string): SimilarMatch[] {
+  const intent = INTENTS.find((item) => item.id === intentId);
+  if (!intent) throw new StoreError(404, "NOT_FOUND", "购买意图不存在");
+
+  const today = todayISO();
+  return WARDROBE.filter((item) => !item.deletedAt)
+    .map((item) => {
+      const days = Math.max(1, dateDiffDays(today, item.purchasedAt.slice(0, 10)));
+      return {
+        itemId: item.id,
+        name: item.name,
+        similarity: similarityScore(intent.itemName, intent.price, item.name, item.price),
+        dailyCost: dailyCostCents(item.price, days),
+        purchasedAt: item.purchasedAt,
+        categoryId: item.categoryId,
+      };
+    })
+    .filter((match) => match.similarity >= 0.3)
+    .sort((left, right) => right.similarity - left.similarity)
+    .slice(0, 10);
 }
