@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { Countdown } from "@/components/intents/countdown";
+import { PersuasionCard } from "@/components/intents/persuasion-card";
 import { SimilarList, type SimilarStatus } from "@/components/intents/similar-list";
 import { ModuleDisabledCard } from "@/components/module-gate";
 import {
@@ -333,6 +334,8 @@ export function IntentDetailView({ id }: { id: string }) {
 
       <div className="grid items-start gap-3 lg:grid-cols-[1fr_260px]">
         <div className="flex flex-col gap-3">
+          <PersuasionCard intentId={intent.id} enabled={intent.status !== "CREATED"} />
+
           <Card className="p-4">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-[12px] font-semibold">做决定</h2>

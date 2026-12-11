@@ -189,3 +189,36 @@ export function similarityLabel(score: number): string {
 export function formatSimilarity(score: number): string {
   return `${Math.round(Math.max(0, Math.min(1, score)) * 100)}%`;
 }
+
+/* ---------------------------------------------------------------- 劝阻文案 */
+
+/** 人设展示顺序（§7.3）：直言 / 委婉 / 理性 */
+export const PERSONA_ORDER = ["DIRECT", "GENTLE", "RATIONAL"] as const;
+
+const PERSONA_LABEL: Record<(typeof PERSONA_ORDER)[number], string> = {
+  DIRECT: "直言",
+  GENTLE: "委婉",
+  RATIONAL: "理性",
+};
+
+export function personaLabel(persona: string): string {
+  return PERSONA_LABEL[persona as (typeof PERSONA_ORDER)[number]] ?? "理性";
+}
+
+/** 人设的一句话说明，放在切换器下方 */
+export const PERSONA_HINT: Record<(typeof PERSONA_ORDER)[number], string> = {
+  DIRECT: "短句直说，指出冲动点",
+  GENTLE: "先共情，再温和提醒",
+  RATIONAL: "用价格、工时和日均成本说话",
+};
+
+/**
+ * 工时换算展示：2.4 → "2.4 小时"；整数不带小数；null → null。
+ * 口径与后端 `_work_hours` 一致（价格 ÷ 时薪，保留一位小数）。
+ */
+export function formatWorkHours(hours: number | null | undefined): string | null {
+  if (hours === null || hours === undefined) return null;
+  if (!Number.isFinite(hours) || hours < 0) return null;
+  const text = Number.isInteger(hours) ? String(hours) : hours.toFixed(1);
+  return `${text} 小时`;
+}

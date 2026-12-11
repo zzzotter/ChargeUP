@@ -16,11 +16,14 @@ import type {
   ImportReport,
   ImportSource,
   IntentQuery,
+  Modules,
   MonthSummary,
   NewPurchaseIntentInput,
   NewTransactionInput,
   NewWardrobeItemInput,
   Page,
+  Persona,
+  Persuasion,
   PurchaseIntent,
   RuleTestResult,
   SimilarMatch,
@@ -84,9 +87,16 @@ export class ApiError extends Error {
 
 const REQUEST_TIMEOUT_MS = 8000;
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+/**
+ * 单请求超时覆盖：AI 劝阻的后端超时是 8s 并会降级返回 200，
+ * 客户端必须等得比它久，否则会先 Abort 而错过 degraded 模板。
+ */
+type RequestOptions = { timeoutMs?: number };
+
+async function request<T>(path: string, init?: RequestInit, options?: RequestOptions): Promise<T> {
+  const timeoutMs = options?.timeoutMs ?? REQUEST_TIMEOUT_MS;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   const isFormData = typeof FormData !== "undefined" && init?.body instanceof FormData;
 
   try {
@@ -115,7 +125,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   } catch (error) {
     if (error instanceof ApiError) throw error;
     if (error instanceof DOMException && error.name === "AbortError") {
-      throw new ApiError("请求超时（8s），请稍后重试", "TIMEOUT", 0);
+      throw new ApiError(`请求超时（${Math.round(timeoutMs / 1000)}s），请稍后重试`, "TIMEOUT", 0);
     }
     throw new ApiError("网络异常，请确认后端已启动", "NETWORK_ERROR", 0);
   } finally {
@@ -390,6 +400,18 @@ export function getSettings(): Promise<UserSettings> {
   return request<UserSettings>("/settings");
 }
 
+/** 局部更新设置（§7.2）：时薪、默认人设、模块开关均可单独提交 */
+export function updateSettings(patch: {
+  hourlyRate?: number | null;
+  persona?: Persona;
+  modules?: Partial<Modules>;
+}): Promise<UserSettings> {
+  return request<UserSettings>("/settings", {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}
+
 /* ---------------------------------------------------------- P2 购买意图 */
 
 /** 对齐 §7.2：GET /purchase-intents —— status 过滤，返回 Page<PurchaseIntent> */
@@ -448,4 +470,17 @@ export function deferIntent(id: string): Promise<PurchaseIntent> {
  */
 export function findSimilarItems(id: string): Promise<SimilarMatch[]> {
   return request<SimilarMatch[]>(`/purchase-intents/${id}/similar`, { method: "POST" });
+}
+
+/**
+ * AI 劝阻（§7.2）：body `{persona}`，后端 8 秒超时后返回 200 + `degraded=true` 的模板文案。
+ * 客户端超时放宽到 12s，确保能收到降级结果而不是先被 Abort（Q8）。
+ * 密钥只在服务端，前端不持有任何 AI 凭证。
+ */
+export function generatePersuasion(id: string, persona: Persona): Promise<Persuasion> {
+  return request<Omit<Persuasion, "persona">>(
+    `/purchase-intents/${id}/persuasion`,
+    { method: "POST", body: JSON.stringify({ persona }) },
+    { timeoutMs: 12_000 },
+  ).then((result) => ({ ...result, persona }));
 }

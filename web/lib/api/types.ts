@@ -384,3 +384,16 @@ export type SimilarMatch = {
   /** 后端扩展：物品所属分类 */
   categoryId?: string | null;
 };
+
+/**
+ * POST /purchase-intents/{id}/persuasion 的返回（§7.4 Persuasion）。
+ * `degraded = true` 表示 AI 不可用/超时，正文为服务端模板文案（Q8：前端只判 degraded）。
+ */
+export type Persuasion = {
+  text: string;
+  /** 后端响应不含该字段，由前端按本次请求的人设补齐（契约要求保留） */
+  persona: Persona;
+  degraded: boolean;
+  /** 价格折算成多少小时工资；未设置时薪时为 null */
+  workHours: number | null;
+};

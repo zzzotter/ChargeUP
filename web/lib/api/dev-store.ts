@@ -24,6 +24,8 @@ import type {
   NewTransactionInput,
   NewWardrobeItemInput,
   Page,
+  Persona,
+  Persuasion,
   PurchaseIntent,
   RuleTestResult,
   SimilarMatch,
@@ -1214,4 +1216,48 @@ export function findSimilarItems(intentId: string): SimilarMatch[] {
     .filter((match) => match.similarity >= 0.3)
     .sort((left, right) => right.similarity - left.similarity)
     .slice(0, 10);
+}
+
+/** 模板文案与后端 `_TEMPLATE` 一致；开发桩没有 AI，统一标记 degraded */
+const PERSUASION_TEMPLATE: Record<Persona, string> = {
+  RATIONAL:
+    "这件「{name}」标价 {price} 元，约占你 {hours} 小时的可支配时间。冷静 48 小时后再决定，往往能过滤掉大部分冲动。",
+  GENTLE:
+    "看到「{name}」心动很正常。它值 {price} 元，先放一放，等 48 小时冷静期结束，再问问自己是不是仍然需要它。",
+  DIRECT: "「{name}」{price} 元，等于 {hours} 小时工作。别急着下单，48 小时后还想要再买。",
+};
+
+const PERSUASION_NO_HOURS: Partial<Record<Persona, string>> = {
+  RATIONAL: "这件「{name}」标价 {price} 元。冷静 48 小时后再决定，往往能过滤掉大部分冲动。",
+  DIRECT: "「{name}」{price} 元。别急着下单，48 小时后还想要再买。",
+};
+
+/** AI 劝阻：工时按「价格 ÷ 时薪」折算；未设置时薪时返回 null（与后端一致） */
+export function generatePersuasion(intentId: string, persona: Persona): Persuasion {
+  const intent = INTENTS.find((item) => item.id === intentId);
+  if (!intent) throw new StoreError(404, "NOT_FOUND", "购买意图不存在");
+
+  const rate = USER_SETTINGS.hourlyRate;
+  const workHours =
+    rate && rate > 0 ? Math.round((intent.price / rate) * 10) / 10 : null;
+
+  let template = PERSUASION_TEMPLATE[persona] ?? PERSUASION_TEMPLATE.RATIONAL;
+  const fields: Record<string, string> = {
+    name: intent.itemName,
+    price: (intent.price / 100).toFixed(2),
+  };
+  if (workHours === null) {
+    if (template.includes("{hours}")) {
+      template = PERSUASION_NO_HOURS[persona] ?? PERSUASION_NO_HOURS.RATIONAL!;
+    }
+  } else {
+    fields.hours = Number.isInteger(workHours) ? String(workHours) : workHours.toFixed(1);
+  }
+
+  return {
+    text: template.replace(/\{(\w+)\}/g, (_, key: string) => fields[key] ?? ""),
+    persona,
+    degraded: true,
+    workHours,
+  };
 }

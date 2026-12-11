@@ -13,10 +13,12 @@ import {
   formatCountdown,
   formatRemaining,
   formatSimilarity,
+  formatWorkHours,
   groupOf,
   interceptionRate,
   nameSimilarity,
   normalizeIntentName,
+  personaLabel,
   priceSimilarity,
   similarityLabel,
   similarityScore,
@@ -187,4 +189,18 @@ test("相似度分档与百分比展示", () => {
   assert.equal(formatSimilarity(0.4231), "42%");
   assert.equal(formatSimilarity(0), "0%");
   assert.equal(formatSimilarity(1), "100%");
+});
+
+test("人设标签与枚举一致", () => {
+  assert.equal(personaLabel("DIRECT"), "直言");
+  assert.equal(personaLabel("GENTLE"), "委婉");
+  assert.equal(personaLabel("RATIONAL"), "理性");
+});
+
+test("工时换算展示：一位小数、整数不带零、未设置为 null", () => {
+  assert.equal(formatWorkHours(2.4), "2.4 小时");
+  assert.equal(formatWorkHours(48), "48 小时");
+  assert.equal(formatWorkHours(0.5), "0.5 小时");
+  assert.equal(formatWorkHours(null), null);
+  assert.equal(formatWorkHours(undefined), null);
 });
