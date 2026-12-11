@@ -331,3 +331,43 @@ export type UserSettings = {
   persona: Persona;
   modules: Modules;
 };
+
+/* ------------------------------------------------------------ P2 购买意图 */
+
+/** 状态机不可逆：CREATED → COOLING_DOWN → DECIDED（延期不回退，只置 deferredOnce） */
+export type IntentStatus = "CREATED" | "COOLING_DOWN" | "DECIDED";
+/** DEFERRED 为一次性延期，仍须最终决策为 BOUGHT / ABANDONED */
+export type Decision = "BOUGHT" | "ABANDONED" | "DEFERRED";
+
+/** 购买意图（§7.4）。金额为整数「分」 */
+export type PurchaseIntent = {
+  id: string;
+  itemName: string;
+  price: number;
+  imageUrl: string | null;
+  link: string | null;
+  reason: string | null;
+  status: IntentStatus;
+  coolingEndsAt: string | null;
+  decision: Decision | null;
+  deferredOnce: boolean;
+  createdAt: string | null;
+  /** 后端扩展：倒计时辅助（列表直接展示，避免前端时钟漂移） */
+  remainingSeconds?: number;
+  expired?: boolean;
+};
+
+export type NewPurchaseIntentInput = {
+  itemName: string;
+  /** 整数「分」，必须大于 0 */
+  price: number;
+  imageUrl?: string | null;
+  link?: string | null;
+  reason?: string | null;
+};
+
+export type IntentQuery = {
+  status?: IntentStatus;
+  page?: number;
+  pageSize?: number;
+};

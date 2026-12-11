@@ -20,9 +20,11 @@ import type {
   ImportSource,
   LedgerFilters,
   MonthSummary,
+  NewPurchaseIntentInput,
   NewTransactionInput,
   NewWardrobeItemInput,
   Page,
+  PurchaseIntent,
   RuleTestResult,
   Transaction,
   TransactionPatch,
@@ -32,6 +34,7 @@ import type {
   UserSettings,
   WardrobeItem,
   WardrobeQuery,
+  IntentQuery,
 } from "@/lib/api/types";
 import { SEED_TRANSACTIONS } from "@/lib/fixtures";
 import { dailyCostCents, daysSince, firstWornIsValid } from "@/lib/wardrobe";
@@ -983,4 +986,157 @@ export function saveSettings(patch: Partial<UserSettings>): UserSettings {
 export function findWardrobeItemByImageHash(imageHash: string): WardrobeItem | null {
   const record = WARDROBE.find((item) => !item.deletedAt && item.imageHash === imageHash);
   return record ? wardrobeView(record, todayISO()) : null;
+}
+
+/* ------------------------------------------------------------ P2 购买意图 */
+
+const HOUR_MS = 3_600_000;
+const COOLING_HOURS = 48;
+
+/**
+ * 意图的「表」：种子用相对当前时间的偏移，保证隔天打开仍有冷静中/待决策/已决策三种状态可看。
+ */
+const INTENT_BASE = Date.now();
+const INTENTS: Array<Omit<PurchaseIntent, "remainingSeconds" | "expired">> = [
+  {
+    id: "p1",
+    itemName: "降噪耳机",
+    price: 189900,
+    imageUrl: null,
+    link: null,
+    reason: "通勤太吵，想买个头戴式",
+    status: "COOLING_DOWN",
+    coolingEndsAt: new Date(INTENT_BASE + 20 * HOUR_MS).toISOString(),
+    decision: null,
+    deferredOnce: false,
+    createdAt: new Date(INTENT_BASE - 28 * HOUR_MS).toISOString(),
+  },
+  {
+    id: "p2",
+    itemName: "机械键盘",
+    price: 79900,
+    imageUrl: null,
+    link: null,
+    reason: "其实家里已经有一把",
+    status: "COOLING_DOWN",
+    coolingEndsAt: new Date(INTENT_BASE - 3 * HOUR_MS).toISOString(),
+    decision: null,
+    deferredOnce: false,
+    createdAt: new Date(INTENT_BASE - 51 * HOUR_MS).toISOString(),
+  },
+  {
+    id: "p3",
+    itemName: "第四件冲锋衣",
+    price: 159900,
+    imageUrl: null,
+    link: null,
+    reason: "已经有了三件",
+    status: "DECIDED",
+    coolingEndsAt: new Date(INTENT_BASE - 72 * HOUR_MS).toISOString(),
+    decision: "ABANDONED",
+    deferredOnce: false,
+    createdAt: new Date(INTENT_BASE - 120 * HOUR_MS).toISOString(),
+  },
+  {
+    id: "p4",
+    itemName: "桌面音箱",
+    price: 99900,
+    imageUrl: null,
+    link: null,
+    reason: "先记下来冷静一下",
+    status: "CREATED",
+    coolingEndsAt: null,
+    decision: null,
+    deferredOnce: false,
+    createdAt: new Date(INTENT_BASE - 2 * HOUR_MS).toISOString(),
+  },
+];
+
+let intentSequence = 100;
+
+function intentView(intent: Omit<PurchaseIntent, "remainingSeconds" | "expired">): PurchaseIntent {
+  let remainingSeconds = 0;
+  let expired = false;
+  if (intent.status === "COOLING_DOWN" && intent.coolingEndsAt) {
+    remainingSeconds = Math.max(
+      0,
+      Math.floor((Date.parse(intent.coolingEndsAt) - Date.now()) / 1000),
+    );
+    expired = remainingSeconds <= 0;
+  }
+  return { ...intent, remainingSeconds, expired };
+}
+
+/** 对齐后端 GET /purchase-intents：status 过滤 + 分页，按创建时间倒序 */
+export function listPurchaseIntents(query: IntentQuery = {}): Page<PurchaseIntent> {
+  let records = [...INTENTS];
+  if (query.status) records = records.filter((item) => item.status === query.status);
+  records.sort((left, right) => Date.parse(right.createdAt ?? "") - Date.parse(left.createdAt ?? ""));
+
+  const page = Math.max(1, query.page ?? 1);
+  const pageSize = Math.min(Math.max(query.pageSize ?? 20, 1), 100);
+  const start = (page - 1) * pageSize;
+
+  return {
+    items: records.slice(start, start + pageSize).map(intentView),
+    page,
+    pageSize,
+    total: records.length,
+  };
+}
+
+export function getPurchaseIntent(id: string): PurchaseIntent {
+  const record = INTENTS.find((item) => item.id === id);
+  if (!record) throw new StoreError(404, "NOT_FOUND", "购买意图不存在");
+  return intentView(record);
+}
+
+/** 对齐后端 POST /purchase-intents：初始 CREATED */
+export function createPurchaseIntent(input: NewPurchaseIntentInput): PurchaseIntent {
+  const details: Array<{ field: string; reason: string }> = [];
+  const name = (input.itemName ?? "").trim();
+  if (!name) details.push({ field: "itemName", reason: "物品名称不能为空" });
+  else if (name.length > 255) details.push({ field: "itemName", reason: "物品名称不能超过 255 字" });
+
+  if (typeof input.price !== "number" || !Number.isInteger(input.price)) {
+    details.push({ field: "price", reason: "价格必须是整数「分」" });
+  } else if (input.price <= 0) {
+    details.push({ field: "price", reason: "价格必须大于 0" });
+  }
+
+  if (input.reason && input.reason.length > 2000) {
+    details.push({ field: "reason", reason: "理由不能超过 2000 字" });
+  }
+  if (details.length > 0) {
+    throw new StoreError(422, "VALIDATION_ERROR", "字段校验失败", details);
+  }
+
+  intentSequence += 1;
+  const record: Omit<PurchaseIntent, "remainingSeconds" | "expired"> = {
+    id: `p${intentSequence}`,
+    itemName: name,
+    price: input.price,
+    imageUrl: input.imageUrl?.trim() || null,
+    link: input.link?.trim() || null,
+    reason: input.reason?.trim() || null,
+    status: "CREATED",
+    coolingEndsAt: null,
+    decision: null,
+    deferredOnce: false,
+    createdAt: new Date().toISOString(),
+  };
+  INTENTS.unshift(record);
+  return intentView(record);
+}
+
+/** CREATED → COOLING_DOWN：48 小时冷静期；非法流转返回 409（§7.3） */
+export function startIntentCooling(id: string): PurchaseIntent {
+  const record = INTENTS.find((item) => item.id === id);
+  if (!record) throw new StoreError(404, "NOT_FOUND", "购买意图不存在");
+  if (record.status !== "CREATED") {
+    throw new StoreError(409, "INVALID_STATE_TRANSITION", "该意图已进入冷静期或已决策");
+  }
+  record.status = "COOLING_DOWN";
+  record.coolingEndsAt = new Date(Date.now() + COOLING_HOURS * HOUR_MS).toISOString();
+  return intentView(record);
 }

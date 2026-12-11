@@ -15,10 +15,13 @@ import type {
   ImportRecord,
   ImportReport,
   ImportSource,
+  IntentQuery,
   MonthSummary,
+  NewPurchaseIntentInput,
   NewTransactionInput,
   NewWardrobeItemInput,
   Page,
+  PurchaseIntent,
   RuleTestResult,
   Transaction,
   TransactionPatch,
@@ -384,4 +387,36 @@ export function deleteWardrobeItem(id: string): Promise<void> {
 /** 读取设置：模块开关决定 P1/P2 入口是否显示（§9.2 Q9） */
 export function getSettings(): Promise<UserSettings> {
   return request<UserSettings>("/settings");
+}
+
+/* ---------------------------------------------------------- P2 购买意图 */
+
+/** 对齐 §7.2：GET /purchase-intents —— status 过滤，返回 Page<PurchaseIntent> */
+export function listPurchaseIntents(query: IntentQuery = {}): Promise<Page<PurchaseIntent>> {
+  const params = new URLSearchParams({
+    page: String(query.page ?? 1),
+    pageSize: String(query.pageSize ?? 20),
+  });
+  if (query.status) params.set("status", query.status);
+  return request<Page<PurchaseIntent>>(`/purchase-intents?${params.toString()}`);
+}
+
+/** 对齐 §7.2：POST /purchase-intents，初始状态 CREATED */
+export function createPurchaseIntent(input: NewPurchaseIntentInput): Promise<PurchaseIntent> {
+  return request<PurchaseIntent>("/purchase-intents", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function getPurchaseIntent(id: string): Promise<PurchaseIntent> {
+  return request<PurchaseIntent>(`/purchase-intents/${id}`);
+}
+
+/**
+ * 进入 48 小时冷静期（CREATED → COOLING_DOWN）。
+ * 文档契约表未单列该端点，后端在 `/purchase-intents/{id}/cooling` 补齐了闭环（F10 第 5 步）。
+ */
+export function startIntentCooling(id: string): Promise<PurchaseIntent> {
+  return request<PurchaseIntent>(`/purchase-intents/${id}/cooling`, { method: "POST" });
 }
