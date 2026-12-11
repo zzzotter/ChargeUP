@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { isActive, NAV_GROUPS } from "@/lib/nav";
+import { isModuleEnabled, useModules } from "@/lib/modules";
 
 export function SideNav({
   pathname,
@@ -10,6 +11,15 @@ export function SideNav({
   pathname: string;
   inboxCount?: number | null;
 }) {
+  const modules = useModules();
+  // P1/P2 关闭时整块隐藏入口；分组内全部隐藏则连标题一起收起
+  const groups = NAV_GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter(
+      (item) => !item.moduleKey || isModuleEnabled(modules, item.moduleKey),
+    ),
+  })).filter((group) => group.items.length > 0);
+
   return (
     <aside className="hidden w-[232px] shrink-0 flex-col border-r border-line bg-surface/60 md:flex">
       <div className="flex items-center gap-2 px-5 pb-3 pt-5">
@@ -26,7 +36,7 @@ export function SideNav({
       </div>
 
       <nav className="flex-1 overflow-y-auto px-2 pb-4">
-        {NAV_GROUPS.map((group) => (
+        {groups.map((group) => (
           <div key={group.title} className="mb-1">
             <p className="px-3 pb-1 pt-3 text-[10px] tracking-[0.14em] text-ink-4">{group.title}</p>
             {group.items.map((item) => {

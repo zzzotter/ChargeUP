@@ -21,6 +21,7 @@ import type {
   LedgerFilters,
   MonthSummary,
   NewTransactionInput,
+  NewWardrobeItemInput,
   Page,
   RuleTestResult,
   Transaction,
@@ -28,8 +29,13 @@ import type {
   TrendPoint,
   TxPage,
   TxQuery,
+  UserSettings,
+  WardrobeItem,
+  WardrobeQuery,
 } from "@/lib/api/types";
 import { SEED_TRANSACTIONS } from "@/lib/fixtures";
+import { dailyCostCents, daysSince, firstWornIsValid } from "@/lib/wardrobe";
+import { todayISO } from "@/lib/clock";
 
 export class StoreError extends Error {
   constructor(
@@ -723,4 +729,258 @@ export function listImportsPage(
     pageSize,
     total,
   };
+}
+
+/* ------------------------------------------------------------------ P1 物品档案 */
+
+/**
+ * 物品档案的「表」：只存基础字段，日均成本与已穿天数在读取时按当天现算，
+ * 口径与真实后端一致（`dailyCost = price / max(1, daysSince)`）。
+ */
+type WardrobeRecord = Omit<WardrobeItem, "dailyCost" | "daysSince">;
+
+const WARDROBE: WardrobeRecord[] = [
+  {
+    id: "w1",
+    name: "羊绒大衣",
+    price: 129900,
+    purchasedAt: "2026-10-12T00:00:00+08:00",
+    firstWornAt: "2026-10-20T00:00:00+08:00",
+    categoryId: "shopping",
+    imageHash: "3f2a9c1d7b6e4f8091a2b3c4d5e6f70819a2b3c4d5e6f70819a2b3c4d5e6f708",
+    deletedAt: null,
+  },
+  {
+    id: "w2",
+    name: "跑鞋",
+    price: 69900,
+    purchasedAt: "2026-08-03T00:00:00+08:00",
+    firstWornAt: "2026-08-05T00:00:00+08:00",
+    categoryId: "shopping",
+    imageHash: null,
+    deletedAt: null,
+  },
+  {
+    id: "w3",
+    name: "通勤帆布包",
+    price: 23800,
+    purchasedAt: "2026-11-02T00:00:00+08:00",
+    firstWornAt: null,
+    categoryId: "shopping",
+    imageHash: null,
+    deletedAt: null,
+  },
+];
+
+let wardrobeSequence = 100;
+
+function wardrobeView(record: WardrobeRecord, today: string): WardrobeItem {
+  const days = daysSince(record.firstWornAt, today);
+  return { ...record, daysSince: days, dailyCost: dailyCostCents(record.price, days) };
+}
+
+function wardrobeCategoryName(categoryId: string | null): string {
+  return categoryId ? (categoryOf(categoryId)?.name ?? "") : "";
+}
+
+const WARDROBE_SORT_FIELDS = new Set(["purchasedAt", "dailyCost", "category"]);
+
+function parseWardrobeSort(raw: string | undefined): { field: string; descending: boolean } {
+  const value = (raw ?? "").trim() || "-purchasedAt";
+  const descending = value.startsWith("-");
+  const field = descending ? value.slice(1) : value;
+  if (!WARDROBE_SORT_FIELDS.has(field)) {
+    throw new StoreError(422, "VALIDATION_ERROR", `不支持的排序字段：${field}`);
+  }
+  return { field, descending };
+}
+
+/** 对齐后端 GET /wardrobe-items：sort=purchasedAt|dailyCost|category，q，page */
+export function listWardrobeItems(query: WardrobeQuery = {}): Page<WardrobeItem> {
+  const today = todayISO();
+  const { field, descending } = parseWardrobeSort(query.sort);
+  const keyword = (query.q ?? "").trim().toLowerCase();
+
+  let records = WARDROBE.filter((item) => !item.deletedAt);
+  if (keyword) {
+    records = records.filter((item) => item.name.toLowerCase().includes(keyword));
+  }
+
+  const views = records.map((item) => wardrobeView(item, today));
+  views.sort((left, right) => {
+    let delta = 0;
+    if (field === "dailyCost") {
+      delta = left.dailyCost - right.dailyCost;
+    } else if (field === "category") {
+      // 未分类排最后，其余按分类名
+      const leftName = wardrobeCategoryName(left.categoryId);
+      const rightName = wardrobeCategoryName(right.categoryId);
+      if (!left.categoryId && right.categoryId) return 1;
+      if (left.categoryId && !right.categoryId) return -1;
+      delta = leftName.localeCompare(rightName, "zh-Hans-CN");
+    } else {
+      delta = Date.parse(left.purchasedAt) - Date.parse(right.purchasedAt);
+    }
+    if (delta === 0) return right.id.localeCompare(left.id);
+    return descending ? -delta : delta;
+  });
+
+  const page = Math.max(1, query.page ?? 1);
+  const pageSize = Math.min(Math.max(query.pageSize ?? 20, 1), 100);
+  const start = (page - 1) * pageSize;
+
+  return {
+    items: views.slice(start, start + pageSize),
+    page,
+    pageSize,
+    total: views.length,
+  };
+}
+
+export function getWardrobeItem(id: string): WardrobeItem {
+  const record = WARDROBE.find((item) => item.id === id && !item.deletedAt);
+  if (!record) throw new StoreError(404, "NOT_FOUND", "物品不存在或已删除");
+  return wardrobeView(record, todayISO());
+}
+
+function validateWardrobeInput(
+  input: Partial<NewWardrobeItemInput>,
+  options: { partial?: boolean } = {},
+): void {
+  const details: Array<{ field: string; reason: string }> = [];
+  const partial = options.partial === true;
+
+  if (!partial || input.name !== undefined) {
+    const name = (input.name ?? "").trim();
+    if (!name) details.push({ field: "name", reason: "物品名称不能为空" });
+    else if (name.length > 255) details.push({ field: "name", reason: "物品名称不能超过 255 字" });
+  }
+
+  if (!partial || input.price !== undefined) {
+    const price = input.price;
+    if (typeof price !== "number" || !Number.isInteger(price)) {
+      details.push({ field: "price", reason: "价格必须是整数「分」" });
+    } else if (price < 0) {
+      details.push({ field: "price", reason: "价格不能为负数" });
+    }
+  }
+
+  if (!partial || input.purchasedAt !== undefined) {
+    if (typeof input.purchasedAt !== "string" || !ISO_WITH_TZ.test(input.purchasedAt)) {
+      details.push({ field: "purchasedAt", reason: "需为带时区的 ISO 8601 时间" });
+    }
+  }
+
+  if (input.firstWornAt !== undefined && input.firstWornAt !== null) {
+    if (typeof input.firstWornAt !== "string" || !ISO_WITH_TZ.test(input.firstWornAt)) {
+      details.push({ field: "firstWornAt", reason: "需为带时区的 ISO 8601 时间" });
+    } else if (
+      typeof input.purchasedAt === "string" &&
+      ISO_WITH_TZ.test(input.purchasedAt) &&
+      !firstWornIsValid(input.purchasedAt, input.firstWornAt)
+    ) {
+      details.push({ field: "firstWornAt", reason: "首次穿着日期不能早于购入日期" });
+    }
+  }
+
+  if (input.categoryId !== undefined && input.categoryId !== null) {
+    if (!CATEGORIES.some((item) => item.id === input.categoryId)) {
+      details.push({ field: "categoryId", reason: "分类不存在" });
+    }
+  }
+
+  if (typeof input.imageHash === "string" && input.imageHash.length > 128) {
+    details.push({ field: "imageHash", reason: "图片哈希不能超过 128 字符" });
+  }
+
+  if (details.length > 0) {
+    throw new StoreError(422, "VALIDATION_ERROR", "字段校验失败", details);
+  }
+}
+
+/** 对齐后端 POST /wardrobe-items：图片按哈希去重，同哈希时复用已有存储（不报错） */
+export function createWardrobeItem(input: NewWardrobeItemInput): WardrobeItem {
+  validateWardrobeInput(input);
+  wardrobeSequence += 1;
+  const record: WardrobeRecord = {
+    id: `w${wardrobeSequence}`,
+    name: input.name.trim(),
+    price: input.price,
+    purchasedAt: input.purchasedAt,
+    firstWornAt: input.firstWornAt ?? null,
+    categoryId: input.categoryId ?? null,
+    imageHash: input.imageHash ?? null,
+    deletedAt: null,
+  };
+  WARDROBE.unshift(record);
+  return wardrobeView(record, todayISO());
+}
+
+/** 对齐后端 PATCH /wardrobe-items/{id}：图片变更需重新哈希 */
+export function updateWardrobeItem(
+  id: string,
+  patch: Partial<NewWardrobeItemInput> & { clearFirstWorn?: boolean; clearCategory?: boolean },
+): WardrobeItem {
+  const record = WARDROBE.find((item) => item.id === id && !item.deletedAt);
+  if (!record) throw new StoreError(404, "NOT_FOUND", "物品不存在或已删除");
+
+  validateWardrobeInput(
+    {
+      ...patch,
+      purchasedAt: patch.purchasedAt ?? record.purchasedAt,
+      firstWornAt: patch.clearFirstWorn ? null : (patch.firstWornAt ?? record.firstWornAt),
+    },
+    { partial: true },
+  );
+
+  if (patch.name !== undefined) record.name = patch.name.trim();
+  if (patch.price !== undefined) record.price = patch.price;
+  if (patch.purchasedAt !== undefined) record.purchasedAt = patch.purchasedAt;
+  if (patch.clearFirstWorn) record.firstWornAt = null;
+  else if (patch.firstWornAt !== undefined) record.firstWornAt = patch.firstWornAt;
+  if (patch.clearCategory) record.categoryId = null;
+  else if (patch.categoryId !== undefined) record.categoryId = patch.categoryId;
+  if (patch.imageHash !== undefined) record.imageHash = patch.imageHash;
+
+  return wardrobeView(record, todayISO());
+}
+
+/** 对齐后端 DELETE /wardrobe-items/{id}：软删除，只写 deletedAt */
+export function softDeleteWardrobeItem(id: string): void {
+  const record = WARDROBE.find((item) => item.id === id && !item.deletedAt);
+  if (!record) throw new StoreError(404, "NOT_FOUND", "物品不存在或已删除");
+  record.deletedAt = new Date().toISOString();
+}
+
+/* ------------------------------------------------------------------ 设置 */
+
+/** 对齐后端 GET/PATCH /settings：模块开关决定 P1/P2 入口是否显示 */
+const USER_SETTINGS: UserSettings = {
+  hourlyRate: null,
+  persona: "RATIONAL",
+  modules: { wardrobe: true, intents: true, feedback: true },
+};
+
+export function getSettings(): UserSettings {
+  return { ...USER_SETTINGS, modules: { ...USER_SETTINGS.modules } };
+}
+
+export function saveSettings(patch: Partial<UserSettings>): UserSettings {
+  if (patch.hourlyRate !== undefined) {
+    if (patch.hourlyRate !== null && (!Number.isInteger(patch.hourlyRate) || patch.hourlyRate < 0)) {
+      throw new StoreError(422, "VALIDATION_ERROR", "时薪需为非负整数「分」");
+    }
+    USER_SETTINGS.hourlyRate = patch.hourlyRate;
+  }
+  if (patch.persona) USER_SETTINGS.persona = patch.persona;
+  if (patch.modules) {
+    USER_SETTINGS.modules = { ...USER_SETTINGS.modules, ...patch.modules };
+  }
+  return getSettings();
+}
+
+/** 图片哈希是否已被其他物品占用（建档页「复用已有存储」提示用） */
+export function findWardrobeItemByImageHash(imageHash: string): WardrobeItem | null {
+  const record = WARDROBE.find((item) => !item.deletedAt && item.imageHash === imageHash);
+  return record ? wardrobeView(record, todayISO()) : null;
 }

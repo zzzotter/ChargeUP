@@ -1,0 +1,480 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Check, ImagePlus, Info, ShieldCheck, Sparkles, X } from "lucide-react";
+
+import { ModuleDisabledCard } from "@/components/module-gate";
+import {
+  Button,
+  ButtonLink,
+  Card,
+  CardHeader,
+  Chip,
+  PageHeader,
+  cx,
+} from "@/components/ui";
+import { ApiError, createWardrobeItem, listWardrobeItems } from "@/lib/api/client";
+import type { CategoryWithCount, WardrobeItem } from "@/lib/api/types";
+import { useCategories } from "@/lib/categories";
+import { todayISO } from "@/lib/clock";
+import { formatCents, parseYuanToCents } from "@/lib/format";
+import { isModuleEnabled, useModules } from "@/lib/modules";
+import {
+  dateDiffDays,
+  localDate,
+  pickEncouragement,
+  previewDailyCost,
+} from "@/lib/wardrobe";
+
+type Notice = { tone: "ok" | "err"; text: string } | null;
+
+const FIELD =
+  "w-full rounded-sm border border-line bg-surface px-2.5 py-2 text-[12px] text-ink outline-none placeholder:text-ink-4 focus:border-coral focus:ring-2 focus:ring-coral-100";
+
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+function fieldClass(error?: string) {
+  return error ? `${FIELD} border-alert-100 ring-1 ring-alert-100` : FIELD;
+}
+
+/** 浏览器本地 SHA-256：图片只以哈希参与接口约定，原图不上传（§F9 第 2 步） */
+async function sha256Hex(file: File): Promise<string> {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error("当前环境不支持本地哈希计算");
+  }
+  const buffer = await file.arrayBuffer();
+  const digest = await crypto.subtle.digest("SHA-256", buffer);
+  return Array.from(new Uint8Array(digest))
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/** 日期输入 → 带时区的 ISO（与后端 APP_TIMEZONE=Asia/Shanghai 一致） */
+function dateToIso(date: string): string {
+  return `${date}T00:00:00+08:00`;
+}
+
+function shortDate(iso: string): string {
+  return iso.slice(5, 10);
+}
+
+export function WardrobeCreateView() {
+  const router = useRouter();
+  const modules = useModules();
+  const categories = useCategories();
+
+  const expenseCategories = useMemo<CategoryWithCount[]>(
+    () => categories.filter((item) => item.type === "EXPENSE"),
+    [categories],
+  );
+
+  const today = useMemo(() => todayISO(), []);
+  const [name, setName] = useState("");
+  const [priceInput, setPriceInput] = useState("");
+  const [purchasedAt, setPurchasedAt] = useState(today);
+  const [firstWornAt, setFirstWornAt] = useState("");
+  const [categoryId, setCategoryId] = useState("");
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [notice, setNotice] = useState<Notice>(null);
+  const [saving, setSaving] = useState(false);
+
+  const [imageHash, setImageHash] = useState<string | null>(null);
+  const [imageHashBusy, setImageHashBusy] = useState(false);
+  const [imageMessage, setImageMessage] = useState<string | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [duplicateOf, setDuplicateOf] = useState<WardrobeItem | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const [encouragement, setEncouragement] = useState(() => pickEncouragement());
+  const [showEncouragement, setShowEncouragement] = useState(true);
+
+  /** 已有物品的图片哈希：用于「复用已有存储」提示，一次拉全量（个人账本量级） */
+  const [existing, setExisting] = useState<WardrobeItem[]>([]);
+
+  useEffect(() => {
+    let alive = true;
+    listWardrobeItems({ pageSize: 100 })
+      .then((page) => {
+        if (alive) setExisting(page.items);
+      })
+      .catch(() => {
+        /* 拿不到历史物品不影响建档，最多少一次去重提示 */
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
+
+  const priceCents = parseYuanToCents(priceInput);
+  const firstWornIso = firstWornAt ? dateToIso(firstWornAt) : null;
+  const purchasedIso = purchasedAt ? dateToIso(purchasedAt) : null;
+
+  // 实时预览与列表接口同一口径：首穿留空 / 未来日期均按 1 天兜底
+  const preview = previewDailyCost(priceCents ?? 0, firstWornIso, today);
+  const priceIsZero = priceCents === 0;
+  const firstWornBeforePurchase =
+    Boolean(firstWornAt) &&
+    Boolean(purchasedAt) &&
+    dateDiffDays(localDate(firstWornIso as string), localDate(purchasedIso as string)) < 0;
+
+  const handleImage = useCallback(
+    async (file: File | null) => {
+      setPreviewUrl(null);
+      setImageHash(null);
+      setDuplicateOf(null);
+      setImageMessage(null);
+      if (!file) return;
+
+      if (!file.type.startsWith("image/")) {
+        setImageMessage("只支持图片文件（jpg / png / webp 等）");
+        return;
+      }
+      if (file.size > MAX_IMAGE_BYTES) {
+        setImageMessage("图片不能超过 5MB，请压缩后再试");
+        return;
+      }
+
+      setPreviewUrl(URL.createObjectURL(file));
+      setImageHashBusy(true);
+      try {
+        const hash = await sha256Hex(file);
+        setImageHash(hash);
+        const matched = existing.find((item) => item.imageHash === hash) ?? null;
+        setDuplicateOf(matched);
+        setImageMessage(
+          matched
+            ? `命中已有图片：将复用「${matched.name}」的存储，不重复占用空间`
+            : "已计算本地哈希，保存时按哈希去重",
+        );
+      } catch {
+        // 哈希算不出来不阻塞建档（降级：不带 imageHash 保存）
+        setImageMessage("浏览器无法计算哈希，已跳过去重；仍可正常保存");
+      } finally {
+        setImageHashBusy(false);
+      }
+    },
+    [existing],
+  );
+
+  function validate(): boolean {
+    const next: Record<string, string> = {};
+    if (!name.trim()) next.name = "物品名称不能为空";
+    else if (name.trim().length > 255) next.name = "物品名称不能超过 255 字";
+
+    if (!priceInput.trim()) next.price = "请填写购入价格";
+    else if (priceCents === null) next.price = "价格需为数字，最多两位小数（如 1299 或 1299.90）";
+
+    if (!purchasedAt) next.purchasedAt = "请选择购入日期";
+    if (firstWornBeforePurchase) next.firstWornAt = "首次穿着日期不能早于购入日期";
+
+    setErrors(next);
+    return Object.keys(next).length === 0 && priceCents !== null;
+  }
+
+  async function handleSubmit() {
+    setNotice(null);
+    if (!validate() || priceCents === null) return;
+
+    setSaving(true);
+    try {
+      await createWardrobeItem({
+        name: name.trim(),
+        price: priceCents,
+        purchasedAt: purchasedIso as string,
+        categoryId: categoryId || null,
+        firstWornAt: firstWornIso,
+        imageHash,
+      });
+      router.push("/wardrobe");
+      router.refresh();
+    } catch (err) {
+      if (err instanceof ApiError) {
+        const mapped: Record<string, string> = {};
+        for (const fieldError of err.fieldErrors) {
+          mapped[fieldError.field.replace(/^body\./, "")] = fieldError.reason;
+        }
+        if (Object.keys(mapped).length > 0) setErrors(mapped);
+        setNotice({ tone: "err", text: err.message });
+      } else {
+        setNotice({ tone: "err", text: "保存失败，请稍后重试" });
+      }
+      setSaving(false);
+    }
+  }
+
+  if (modules && !isModuleEnabled(modules, "wardrobe")) {
+    return (
+      <div className="flex flex-col gap-4">
+        <PageHeader title="物品建档" subtitle="P1 消费档案 · 图片哈希去重" />
+        <ModuleDisabledCard moduleKey="wardrobe" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <PageHeader
+        title="物品建档"
+        subtitle="录入名称、价格与日期 · 图片只在浏览器本地计算哈希，原图不上传"
+        action={
+          <Link
+            href="/wardrobe"
+            className="text-[10px] text-ink-2 underline decoration-dotted underline-offset-2"
+          >
+            返回衣橱
+          </Link>
+        }
+      />
+
+      {notice ? (
+        <p
+          className={cx(
+            "rounded-sm border px-3 py-2 text-[10px]",
+            notice.tone === "ok"
+              ? "border-mint-100 bg-mint-50 text-mint-ink"
+              : "border-alert-100 bg-alert-50 text-alert-ink",
+          )}
+        >
+          {notice.text}
+        </p>
+      ) : null}
+
+      <div className="grid items-start gap-3 lg:grid-cols-[1fr_268px]">
+        <Card className="p-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="flex flex-col gap-1.5 sm:col-span-2">
+              <span className="text-[9.5px] text-ink-3">物品名称</span>
+              <input
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="例如：羊绒大衣"
+                maxLength={255}
+                className={fieldClass(errors.name)}
+              />
+              <span className={cx("text-[9px]", errors.name ? "text-alert-ink" : "text-ink-4")}>
+                {errors.name ?? "必填，最多 255 字"}
+              </span>
+            </label>
+
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[9.5px] text-ink-3">购入价格（元）</span>
+              <input
+                value={priceInput}
+                onChange={(event) => setPriceInput(event.target.value)}
+                inputMode="decimal"
+                placeholder="1299.00"
+                className={cx(fieldClass(errors.price), "nums text-[15px] font-bold")}
+              />
+              <span className={cx("text-[9px]", errors.price ? "text-alert-ink" : "text-ink-4")}>
+                {errors.price ?? (priceIsZero ? "价格为 0：允许保存，日均成本会显示 ¥0.00" : "保存时转整数「分」")}
+              </span>
+            </label>
+
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[9.5px] text-ink-3">购入日期</span>
+              <input
+                type="date"
+                value={purchasedAt}
+                onChange={(event) => setPurchasedAt(event.target.value)}
+                className={fieldClass(errors.purchasedAt)}
+              />
+              <span className={cx("text-[9px]", errors.purchasedAt ? "text-alert-ink" : "text-ink-4")}>
+                {errors.purchasedAt ?? "必填"}
+              </span>
+            </label>
+
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[9.5px] text-ink-3">首次穿着日期（可留空）</span>
+              <input
+                type="date"
+                value={firstWornAt}
+                onChange={(event) => setFirstWornAt(event.target.value)}
+                className={fieldClass(errors.firstWornAt)}
+              />
+              <span className={cx("text-[9px]", errors.firstWornAt ? "text-alert-ink" : "text-ink-4")}>
+                {errors.firstWornAt ?? "留空按 max(1, 天数) 兜底，页面不报错"}
+              </span>
+            </label>
+
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[9.5px] text-ink-3">分类（可留空）</span>
+              <select
+                value={categoryId}
+                onChange={(event) => setCategoryId(event.target.value)}
+                className={fieldClass(errors.categoryId)}
+              >
+                <option value="">不分类</option>
+                {expenseCategories.map((category) => (
+                  <option key={category.id} value={category.id}>
+                    {category.name}
+                  </option>
+                ))}
+              </select>
+              <span className={cx("text-[9px]", errors.categoryId ? "text-alert-ink" : "text-ink-4")}>
+                {errors.categoryId ?? "只列出支出分类"}
+              </span>
+            </label>
+          </div>
+
+          <div className="mt-4 border-t border-line-soft pt-3">
+            <p className="mb-2 text-[9.5px] text-ink-3">物品图片（可选）</p>
+            <div className="flex flex-wrap items-start gap-3">
+              <label className="press flex h-[86px] w-[86px] cursor-pointer flex-col items-center justify-center gap-1 rounded-sm border border-dashed border-line bg-canvas text-ink-4 hover:bg-sunken">
+                <ImagePlus size={16} />
+                <span className="text-[9px]">选择图片</span>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(event) => void handleImage(event.target.files?.[0] ?? null)}
+                />
+              </label>
+
+              {previewUrl ? (
+                <div className="relative">
+                  <img
+                    src={previewUrl}
+                    alt="物品预览"
+                    className="h-[86px] w-[86px] rounded-sm border border-line object-cover"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleImage(null);
+                      if (fileInputRef.current) fileInputRef.current.value = "";
+                    }}
+                    className="press absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full border border-line bg-surface text-ink-3"
+                    aria-label="移除图片"
+                  >
+                    <X size={9} />
+                  </button>
+                </div>
+              ) : null}
+
+              <div className="min-w-0 flex-1 text-[9.5px] leading-relaxed">
+                {imageHashBusy ? (
+                  <p className="text-ink-4">正在本地计算哈希…</p>
+                ) : imageMessage ? (
+                  <p className={duplicateOf ? "text-warn-ink" : "text-ink-4"}>{imageMessage}</p>
+                ) : (
+                  <p className="text-ink-4">
+                    支持 jpg / png / webp，单张不超过 5MB。原图不上传，只把内容哈希交给后端去重。
+                  </p>
+                )}
+                {imageHash ? (
+                  <p className="mt-1 break-all font-mono text-[8.5px] text-ink-4">
+                    sha256:{imageHash.slice(0, 16)}…
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line-soft pt-3">
+            <Button
+              variant="primary"
+              onClick={() => void handleSubmit()}
+              className={cx(saving && "pointer-events-none opacity-60")}
+            >
+              <Check size={12} />
+              {saving ? "保存中…" : "保存并返回衣橱"}
+            </Button>
+            <ButtonLink href="/wardrobe" variant="ghost">
+              取消
+            </ButtonLink>
+            <span className="ml-auto text-[9px] text-ink-4">保存后按当天重算日均成本</span>
+          </div>
+        </Card>
+
+        <div className="flex flex-col gap-3">
+          <Card className="p-4">
+            <h2 className="text-[11px] font-semibold text-ink-2">建档预览</h2>
+            <div className="mt-3 rounded-sm bg-mint-50 px-3 py-3 text-center">
+              <p className="text-[8.5px] tracking-wide text-mint-ink">日均成本</p>
+              <p className="nums mt-0.5 text-[22px] font-bold leading-tight text-mint-ink">
+                {formatCents(preview.dailyCost)}
+              </p>
+              <p className="mt-1 text-[9px] text-mint-ink/80">
+                购入价 {formatCents(priceCents ?? 0)} ÷ {preview.daysSince} 天
+              </p>
+            </div>
+
+            <dl className="mt-3 flex flex-col gap-1.5 text-[9.5px]">
+              <div className="flex items-center justify-between">
+                <dt className="text-ink-4">已穿天数</dt>
+                <dd className="nums font-semibold">
+                  {preview.daysSince} 天
+                  {!firstWornAt ? <span className="ml-1 text-ink-4">（兜底）</span> : null}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between">
+                <dt className="text-ink-4">购入日期</dt>
+                <dd className="nums">{purchasedAt ? shortDate(purchasedIso as string) : "—"}</dd>
+              </div>
+              <div className="flex items-center justify-between">
+                <dt className="text-ink-4">首穿日期</dt>
+                <dd className="nums">{firstWornAt ? shortDate(firstWornIso as string) : "未填写"}</dd>
+              </div>
+              <div className="flex items-center justify-between">
+                <dt className="text-ink-4">图片</dt>
+                <dd>{imageHash ? (duplicateOf ? "复用已有存储" : "新图片") : "未上传"}</dd>
+              </div>
+            </dl>
+
+            {priceIsZero ? (
+              <p className="mt-3 flex items-start gap-1.5 rounded-sm border border-warn-100 bg-warn-50 px-2 py-1.5 text-[9px] leading-relaxed text-warn-ink">
+                <Info size={10} className="mt-0.5 shrink-0" />
+                价格为 0 时仍可保存，日均成本会显示 ¥0.00，之后可在详情页补价格。
+              </p>
+            ) : null}
+          </Card>
+
+          {showEncouragement ? (
+            <Card flat className="relative px-4 py-3">
+              <button
+                type="button"
+                onClick={() => setShowEncouragement(false)}
+                className="absolute right-2 top-2 text-ink-4 hover:text-ink-2"
+                aria-label="关闭鼓励文案"
+              >
+                <X size={11} />
+              </button>
+              <p className="flex items-start gap-1.5 pr-4 text-[9.5px] leading-relaxed text-ink-3">
+                <Sparkles size={11} className="mt-0.5 shrink-0 text-mint-ink" />
+                {encouragement}
+              </p>
+              <button
+                type="button"
+                onClick={() => setEncouragement(pickEncouragement(Date.now() + 1))}
+                className="mt-1.5 text-[9px] text-ink-4 underline decoration-dotted underline-offset-2"
+              >
+                换一句
+              </button>
+            </Card>
+          ) : null}
+
+          <Card>
+            <CardHeader title="本地优先" />
+            <p className="flex items-start gap-1.5 px-4 pb-3 text-[9px] leading-relaxed text-ink-4">
+              <ShieldCheck size={11} className="mt-0.5 shrink-0 text-mint-ink" />
+              图片只在浏览器内计算 SHA-256，接口只收到哈希；原图不会离开这台设备。
+            </p>
+            <p className="px-4 pb-4 text-[9px] leading-relaxed text-ink-4">
+              <Chip tone="lilac">P1</Chip>
+              <span className="ml-1.5 align-middle">模块关闭时本页只显示 403 兜底，不影响记账。</span>
+            </p>
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -17,6 +17,7 @@ import type {
   ImportSource,
   MonthSummary,
   NewTransactionInput,
+  NewWardrobeItemInput,
   Page,
   RuleTestResult,
   Transaction,
@@ -24,6 +25,9 @@ import type {
   TrendPoint,
   TxPage,
   TxQuery,
+  UserSettings,
+  WardrobeItem,
+  WardrobeQuery,
 } from "@/lib/api/types";
 
 /**
@@ -325,4 +329,59 @@ export function batchClassify(input: BatchClassifyInput): Promise<BatchClassifyR
     method: "POST",
     body: JSON.stringify(input),
   });
+}
+
+/* ------------------------------------------------------------ P1 物品档案 */
+
+/**
+ * 对齐 §7.2：GET /wardrobe-items
+ * 查询参数 `sort`（purchasedAt|dailyCost|category，`-` 前缀降序）、`q`、`page`、`pageSize`。
+ * 返回分页对象 Page<WardrobeItem>。
+ */
+export function listWardrobeItems(query: WardrobeQuery = {}): Promise<Page<WardrobeItem>> {
+  const params = new URLSearchParams({
+    page: String(query.page ?? 1),
+    pageSize: String(query.pageSize ?? 20),
+    sort: query.sort ?? "-purchasedAt",
+  });
+  if (query.q?.trim()) params.set("q", query.q.trim());
+  return request<Page<WardrobeItem>>(`/wardrobe-items?${params.toString()}`);
+}
+
+/** 对齐 §7.2：POST /wardrobe-items —— 只提交约定字段，图片以哈希表达 */
+export function createWardrobeItem(input: NewWardrobeItemInput): Promise<WardrobeItem> {
+  return request<WardrobeItem>("/wardrobe-items", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function getWardrobeItem(id: string): Promise<WardrobeItem> {
+  return request<WardrobeItem>(`/wardrobe-items/${id}`);
+}
+
+/** 对齐 §7.2：PATCH /wardrobe-items/{id}（P13 详情页用，P12 暂不调用） */
+export function updateWardrobeItem(
+  id: string,
+  patch: Partial<NewWardrobeItemInput> & {
+    clearFirstWorn?: boolean;
+    clearCategory?: boolean;
+  },
+): Promise<WardrobeItem> {
+  return request<WardrobeItem>(`/wardrobe-items/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}
+
+/** 软删除：后端只写 deletedAt（§7.2） */
+export function deleteWardrobeItem(id: string): Promise<void> {
+  return request<void>(`/wardrobe-items/${id}`, { method: "DELETE" });
+}
+
+/* ------------------------------------------------------------------ 设置 */
+
+/** 读取设置：模块开关决定 P1/P2 入口是否显示（§9.2 Q9） */
+export function getSettings(): Promise<UserSettings> {
+  return request<UserSettings>("/settings");
 }

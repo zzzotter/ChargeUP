@@ -12,12 +12,16 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
+import type { ModuleKey } from "@/lib/api/types";
+
 export type NavItem = {
   href: string;
   label: string;
   icon: LucideIcon;
   /** 需要动态角标的入口，值由对应数据源提供 */
   badgeKey?: "inbox";
+  /** P1/P2 入口：模块关闭时整块隐藏（§9.2 Q9） */
+  moduleKey?: ModuleKey;
 };
 
 export type NavGroup = {
@@ -45,11 +49,11 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     title: "消费档案",
-    items: [{ href: "/wardrobe", label: "衣橱物品", icon: Shirt }],
+    items: [{ href: "/wardrobe", label: "衣橱物品", icon: Shirt, moduleKey: "wardrobe" }],
   },
   {
     title: "购买意图",
-    items: [{ href: "/intents", label: "购买意图", icon: Target }],
+    items: [{ href: "/intents", label: "购买意图", icon: Target, moduleKey: "intents" }],
   },
   {
     title: "系统",

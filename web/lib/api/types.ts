@@ -269,3 +269,65 @@ export type ImportReport = {
   failures: ImportFailure[];
   durationMs: number;
 };
+
+/* ------------------------------------------------------------ P1 物品档案 */
+
+/** 排序字段（§7.2）：前缀 `-` 表示降序 */
+export type WardrobeSortField = "purchasedAt" | "dailyCost" | "category";
+
+/**
+ * 物品档案（P1）。严格对齐 §7.4：
+ * dailyCost = price / max(1, daysSince(firstWornAt))，单位为整数「分」。
+ */
+export type WardrobeItem = {
+  id: string;
+  name: string;
+  /** 购入价，整数「分」；允许为 0（日均成本随之为 0） */
+  price: number;
+  purchasedAt: string;
+  firstWornAt: string | null;
+  categoryId: string | null;
+  /** 图片内容哈希（浏览器本地计算），用于「复用已有存储」提示 */
+  imageHash: string | null;
+  /** 日均成本，整数「分」 */
+  dailyCost: number;
+  /** 已穿天数；首穿日期为空或为未来日期时兜底为 1 */
+  daysSince: number;
+  deletedAt: string | null;
+  /** 后端扩展字段（P13 详情/时间线用），列表页不依赖 */
+  imageUrl?: string | null;
+  wornTimeline?: Array<{ at: string; label: string }>;
+};
+
+export type NewWardrobeItemInput = {
+  name: string;
+  /** 整数「分」 */
+  price: number;
+  purchasedAt: string;
+  categoryId: string | null;
+  firstWornAt?: string | null;
+  /** 图片内容哈希；不传表示无图 */
+  imageHash?: string | null;
+};
+
+export type WardrobeQuery = {
+  q?: string;
+  /** 带符号的排序串，如 `-dailyCost` */
+  sort?: string;
+  page?: number;
+  pageSize?: number;
+};
+
+/* ------------------------------------------------------------------ 设置 */
+
+export type ModuleKey = "wardrobe" | "intents" | "feedback";
+export type Modules = Record<ModuleKey, boolean>;
+export type Persona = "DIRECT" | "GENTLE" | "RATIONAL";
+
+/** GET /settings：P1/P2 模块开关由前端据此隐藏入口（§9.2 Q9） */
+export type UserSettings = {
+  /** 时薪（整数分）；null 表示不参与工时换算 */
+  hourlyRate: number | null;
+  persona: Persona;
+  modules: Modules;
+};
