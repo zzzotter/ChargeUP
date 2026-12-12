@@ -1,0 +1,17 @@
+# ChargeUP 同源入口：/api/* 转发到 FastAPI，其余交给 Next.js
+# 这样浏览器只访问一个源（默认 http://127.0.0.1:8080），无需 CORS。
+
+:80 {
+	encode zstd gzip
+
+	handle /api/* {
+		reverse_proxy api:8000 {
+			header_up X-Forwarded-Proto {scheme}
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+
+	handle {
+		reverse_proxy web:3000
+	}
+}

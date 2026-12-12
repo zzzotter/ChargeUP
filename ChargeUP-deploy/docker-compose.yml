@@ -1,0 +1,103 @@
+# ChargeUP 单机交付编排：PostgreSQL 16 + FastAPI + Next.js + Caddy
+#
+# 使用：
+#   cd ChargeUP-deploy
+#   cp .env.example .env   # 修改 POSTGRES_PASSWORD，可选 DEEPSEEK_API_KEY
+#   docker compose up -d --build
+#   浏览器打开 http://127.0.0.1:8080
+#
+# 说明：
+# - web 构建期写入 NEXT_PUBLIC_API_BASE=/api/v1，页面与 API 同源（Caddy 分流）。
+# - API 容器启动时自动执行 alembic upgrade head。
+# - 只有 proxy 暴露宿主端口，db/api/web 仅容器网络内可见。
+
+name: chargeup
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: chargeup-db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ledger}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 ChargeUP-deploy/.env 设置 POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-ledger}
+    volumes:
+      - chargeup_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ledger} -d ${POSTGRES_DB:-ledger}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ../backend
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}
+    container_name: chargeup-api
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-ledger}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-ledger}
+      APP_TIMEZONE: ${APP_TIMEZONE:-Asia/Shanghai}
+      API_PREFIX: ${API_PREFIX:-/api/v1}
+      API_TOKEN: ${API_TOKEN:-}
+      DOCS_ENABLED: ${DOCS_ENABLED:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      SEED_ON_STARTUP: ${SEED_ON_STARTUP:-true}
+      CREATE_SCHEMA_ON_STARTUP: "false"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-chat}
+      AI_TIMEOUT_SECONDS: ${AI_TIMEOUT_SECONDS:-8}
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000${API_PREFIX:-/api/v1}/health', timeout=3)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ..
+      dockerfile: ChargeUP-deploy/web.Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE: /api/v1
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
+    container_name: chargeup-web
+    depends_on:
+      api:
+        condition: service_started
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+    expose:
+      - "3000"
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  proxy:
+    image: caddy:2-alpine
+    container_name: chargeup-proxy
+    depends_on:
+      api:
+        condition: service_started
+      web:
+        condition: service_started
+    ports:
+      - "${PROXY_BIND:-127.0.0.1}:${PROXY_PORT:-8080}:80"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    restart: unless-stopped
+
+volumes:
+  chargeup_pgdata:
