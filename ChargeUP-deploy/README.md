@@ -235,7 +235,7 @@ handle /api/* {
 | `.env.example` | 交付态环境变量模板 |
 | `scripts/smoke.ps1` | 启动后冒烟检查 |
 
-> 本部署包在无 Docker 的环境中编写，**未执行 `docker compose up`**；同源路由与前端构建值已用本机反向代理实测（8080 → 3000/18103，0 网络失败）。首次部署请按 §2.2 跑冒烟脚本确认。
+> 本部署包已在本机用 Docker Desktop 完整验证：`docker compose up -d --build` 后四容器（db/api/web/proxy）全部 healthy，§2.2 冒烟脚本 7 项全部通过，入口 [http://127.0.0.1:8080](http://127.0.0.1:8080)。首次部署仍建议按 §2.2 跑一次冒烟确认。
 
 ---
 
