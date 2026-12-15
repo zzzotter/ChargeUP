@@ -26,9 +26,7 @@ export default function GlobalError({
       </span>
       <p className="text-sm font-semibold">页面出错了</p>
       <p className="max-w-[24rem] text-[10px] leading-relaxed text-ink-4">
-        {error.message || "渲染时发生了未捕获的异常。"}
-        {error.digest ? `（trace: ${error.digest}）` : null}
-        可以先重试；如果反复出现，请把这段信息发给开发者。
+        这一页没有正常显示，可以先重试一次；如果反复出现，重启应用后再试。
       </p>
       <div className="mt-2 flex items-center gap-2">
         <button

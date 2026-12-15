@@ -41,13 +41,13 @@ export function ImportHistory() {
     <Card>
       <CardHeader
         title="导入历史"
-        hint={page && page.total > 0 ? `共 ${page.total} 条，显示最近 ${page.items.length} 条` : "CSV 内容脱敏后才写日志"}
+        hint={page && page.total > 0 ? `共 ${page.total} 条，显示最近 ${page.items.length} 条` : "只保留统计结果，不保存账单内容"}
       />
       <div className="px-4 pb-3.5">
         {failed ? (
           <ErrorState
             title="导入历史加载失败"
-            description="历史记录接口没有响应；可重试，或稍后再看。"
+            description="导入记录暂时没能加载出来；可以重试，或稍后再看。"
             onRetry={() => setNonce((value) => value + 1)}
             compact
           />

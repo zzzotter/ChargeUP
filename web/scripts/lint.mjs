@@ -13,6 +13,8 @@
  *  5. 禁止 spinner 动画（设计基线要求 skeleton shimmer）—— AC-F-03
  *  6. 禁止硬编码十六进制色值（只允许 globals.css 的令牌）—— §2
  *  7. 禁止 emoji 充当图标（统一 lucide-react）—— §2
+ *  8. 禁止界面出现开发痕迹（接口路径 / 源码文件名 / 环境变量名）—— FE-04
+ *  9. 禁止界面出现技术术语（整数分 / 幂等 / GBK / 干跑 / 口径）—— FE-04
  *
  * 用法：node scripts/lint.mjs [--quiet]
  * 退出码：0 通过；1 发现违规。
@@ -62,6 +64,24 @@ const RULES = [
     message: "禁止用 emoji 充当图标：请使用 lucide-react（§2）",
     test: (line) => /\p{Extended_Pictographic}/u.test(line),
   },
+  {
+    id: "no-dev-traces-in-ui",
+    message:
+      "面向用户的界面不得出现开发痕迹（接口路径 / 源码文件名 / 环境变量名 / DevNote），改写成人话（FE-04）",
+    test: (line) =>
+      /(NEXT_PUBLIC_|\/api\/dev\b|\bDevNote\b|lib\/api\/client\.ts|\bclient\.ts\b|\btypes\.ts\b)/.test(line),
+    // 只检查用户可见界面；开发桩路由（app/api/dev/*）本身就是内部代码，不在此列
+    scope: /^(app|components)\//,
+    exclude: /^app\/api\//,
+  },
+  {
+    id: "no-jargon-copy",
+    message:
+      "面向用户的文案不要用技术术语（整数分 / 幂等 / GBK / 干跑 / 口径），改成用户听得懂的说法（FE-04）",
+    test: (line) => /(整数「?分」?|幂等|GBK|干跑|口径)/.test(line),
+    scope: /^(app|components)\//,
+    exclude: /^app\/api\//,
+  },
 ];
 
 function* walk(dir) {
@@ -100,14 +120,17 @@ let scanned = 0;
 for (const dir of SCAN_DIRS) {
   for (const file of walk(join(ROOT, dir))) {
     scanned += 1;
+    const relativePath = relative(ROOT, file).replace(/\\/g, "/");
     const source = readFileSync(file, "utf8");
     const lines = source.split(/\r?\n/);
     lines.forEach((line, index) => {
       if (isCommentLine(line)) return;
       for (const rule of RULES) {
+        if (rule.scope && !rule.scope.test(relativePath)) continue;
+        if (rule.exclude && rule.exclude.test(relativePath)) continue;
         if (rule.test(line)) {
           violations.push({
-            file: relative(ROOT, file).replace(/\\/g, "/"),
+            file: relativePath,
             line: index + 1,
             rule: rule.id,
             message: rule.message,

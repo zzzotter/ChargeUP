@@ -123,12 +123,12 @@ export function TransactionDetail({ id }: { id: string }) {
       hydrate(updated);
       setNotice({ tone: "ok", text: "已保存，账本与统计已同步" });
       refreshBadge();
-    } catch (error) {
+      } catch (error) {
       if (error instanceof ApiError) {
         const firstDetail = error.fieldErrors[0];
         setNotice({
           tone: "err",
-          text: firstDetail ? `${firstDetail.reason}（${firstDetail.field}）` : error.message,
+          text: firstDetail ? firstDetail.reason : error.message,
         });
       } else {
         setNotice({ tone: "err", text: "保存失败" });
@@ -243,7 +243,7 @@ export function TransactionDetail({ id }: { id: string }) {
                 className={`${fieldClass(errors.amount)} nums text-[15px] font-bold`}
               />
               <span className={cx("text-[9px]", errors.amount ? "text-alert-ink" : "text-ink-4")}>
-                {errors.amount ?? "保存时转整数分，不用浮点"}
+                {errors.amount ?? "最多两位小数"}
               </span>
             </label>
 
@@ -362,7 +362,7 @@ export function TransactionDetail({ id }: { id: string }) {
             <span className="ml-auto">
               {confirmDelete ? (
                 <span className="flex items-center gap-1.5">
-                  <span className="text-[9.5px] text-alert-ink">确认移入回收？</span>
+                  <span className="text-[9.5px] text-alert-ink">确认移入回收？移出后不再出现在账本与统计里</span>
                   <Button
                     variant="tiny"
                     onClick={() => void handleDelete()}
@@ -377,7 +377,7 @@ export function TransactionDetail({ id }: { id: string }) {
               ) : (
                 <Button variant="tiny" onClick={() => setConfirmDelete(true)}>
                   <Trash2 size={11} />
-                  移入回收（软删除）
+                  移入回收
                 </Button>
               )}
             </span>
@@ -386,7 +386,7 @@ export function TransactionDetail({ id }: { id: string }) {
 
         <div className="flex flex-col gap-3">
           <Card>
-            <CardHeader title="数据血缘" />
+            <CardHeader title="来源与状态" />
             <div className="flex flex-col gap-1.5 px-4 pb-3.5 text-[9.5px]">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-ink-4">来源</span>
@@ -403,8 +403,8 @@ export function TransactionDetail({ id }: { id: string }) {
                 <span>{statusMeta.label}</span>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-ink-4">内部 ID</span>
-                <span className="font-mono text-[9px]">{tx.id}</span>
+                <span className="text-ink-4">记录编号</span>
+                <span className="nums text-[9px]">{tx.id}</span>
               </div>
 
               <Divider className="my-1" />
@@ -436,12 +436,12 @@ export function TransactionDetail({ id }: { id: string }) {
           </Card>
 
           <Card flat>
-            <CardHeader title="数据约束" />
+            <CardHeader title="记账说明" />
             <ul className="flex flex-col gap-1.5 px-4 pb-4 text-[9.5px] leading-relaxed text-ink-4">
-              <li>· 金额以整数「分」存储，展示时统一格式化。</li>
-              <li>· 来源与方向由导入/识别写入，手工编辑不改这两个字段。</li>
-              <li>· 删除为软删除（写 deleted_at），记录不可物理删除。</li>
-              <li>· 退款行不计入收入，转账行不计入支出。</li>
+              <li>· 金额最多两位小数，保存后自动换算。</li>
+              <li>· 来源与收支方向由账单自动识别，不需要手动修改。</li>
+              <li>· 删除只是把记录移出账本，不会立即永久销毁。</li>
+              <li>· 转账不计入收支；退款会单独关联到原支出。</li>
             </ul>
           </Card>
 

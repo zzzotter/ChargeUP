@@ -205,7 +205,7 @@ export function IntentDetailView({ id }: { id: string }) {
   if (modules && !isModuleEnabled(modules, "intents")) {
     return (
       <div className="flex flex-col gap-4">
-        <PageHeader title="意图详情" subtitle="P2 消费干预" />
+        <PageHeader title="意图详情" subtitle="冷静期、劝阻与决策" />
         <ModuleDisabledCard moduleKey="intents" />
       </div>
     );
@@ -476,7 +476,14 @@ export function IntentDetailView({ id }: { id: string }) {
                 </>
               ) : null}
               {intent.imageUrl ? (
-                <p className="break-all text-[9px] text-ink-4">图片：{intent.imageUrl}</p>
+                <a
+                  href={intent.imageUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-[9.5px] text-coral-ink underline decoration-dotted underline-offset-2"
+                >
+                  查看商品图
+                </a>
               ) : null}
             </div>
           </Card>

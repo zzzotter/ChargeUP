@@ -157,7 +157,7 @@ export function QuickEntryForm() {
             {errors.amount ? (
               <span className="text-[9px] text-alert-ink">{errors.amount}</span>
             ) : (
-              <span className="text-[9px] text-ink-4">入库转整数分，不用浮点</span>
+              <span className="text-[9px] text-ink-4">最多两位小数</span>
             )}
           </label>
 
@@ -333,7 +333,7 @@ export function QuickEntryForm() {
               </p>
               <p className="mt-0.5 truncate text-[9px] text-ink-4">
                 {(date || "——").slice(5)} {time || "12:00"} ·{" "}
-                {nameOf(allCategories, effectiveCategory) ?? "未分类"} · MANUAL
+                {nameOf(allCategories, effectiveCategory) ?? "未分类"} · 手动记账
               </p>
             </div>
             <span
@@ -350,7 +350,7 @@ export function QuickEntryForm() {
           <dl className="flex flex-col gap-1.5 text-[9.5px]">
             <div className="flex items-center justify-between gap-2">
               <dt className="text-ink-4">来源</dt>
-              <dd className="text-right">MANUAL（系统生成 external_id）</dd>
+              <dd className="text-right">手动记账（自动生成单号）</dd>
             </div>
             <div className="flex items-center justify-between gap-2">
               <dt className="text-ink-4">分类</dt>
@@ -381,7 +381,7 @@ export function QuickEntryForm() {
             小提示
           </h3>
           <ul className="flex flex-col gap-1.5 text-[9.5px] leading-relaxed text-ink-4">
-            <li>· 时间留空按 12:00 记录，不影响当月统计口径。</li>
+            <li>· 时间留空按 12:00 记录，不影响当月统计。</li>
             <li>· 分类可手动指定；未命中规则时进入「待分类收件箱」。</li>
             <li>· 保存后即出现在账本，参与本月概览与后续预算预警。</li>
           </ul>

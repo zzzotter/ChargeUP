@@ -136,7 +136,7 @@ export function DashboardView() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="仪表盘"
-        subtitle={`${month} · 支出已剔除转账与退款 · 金额单位「分」`}
+        subtitle={`${month} · 本月支出、预算进度与分类分布`}
         action={
           <div className="flex flex-wrap items-center justify-end gap-2">
             <label className="flex items-center gap-1.5 rounded-sm border border-line bg-surface px-2 py-1.5 text-[10px] text-ink-2 focus-within:border-coral focus-within:ring-2 focus-within:ring-coral-100">
@@ -236,7 +236,7 @@ export function DashboardView() {
                 {formatCents(summary.totalExpense)}
               </p>
               <p className="mt-1 text-[9px] text-ink-4">
-                已剔除 {summary.excludedTransferCount} 笔转账 · {summary.excludedRefundCount} 笔退款
+              {summary.excludedTransferCount} 笔转账与 {summary.excludedRefundCount} 笔退款不计入支出
               </p>
             </Card>
 
@@ -270,7 +270,7 @@ export function DashboardView() {
             <Card>
               <CardHeader
                 title="近 6 个月支出趋势"
-                hint="单系列，已剔除转账与退款"
+            hint="转账与退款不计入"
                 action={<Chip>单位：元</Chip>}
               />
               <div className="px-4 pb-3">

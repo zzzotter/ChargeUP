@@ -39,7 +39,7 @@ const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 /** 浏览器本地 SHA-256：图片只以哈希参与接口约定，原图不上传（§F9 第 2 步） */
 async function sha256Hex(file: File): Promise<string> {
   if (!globalThis.crypto?.subtle) {
-    throw new Error("当前环境不支持本地哈希计算");
+        throw new Error("无法读取这张图片");
   }
   const buffer = await file.arrayBuffer();
   const digest = await crypto.subtle.digest("SHA-256", buffer);
@@ -157,12 +157,12 @@ export function WardrobeCreateView() {
         setDuplicateOf(matched);
         setImageMessage(
           matched
-            ? `命中已有图片：将复用「${matched.name}」的存储，不重复占用空间`
-            : "已计算本地哈希，保存时按哈希去重",
+            ? `这张图和「${matched.name}」一样，保存时会自动复用，不重复占用空间`
+            : "图片已就绪，保存时自动查重",
         );
       } catch {
         // 哈希算不出来不阻塞建档（降级：不带 imageHash 保存）
-        setImageMessage("浏览器无法计算哈希，已跳过去重；仍可正常保存");
+        setImageMessage("这张图片没能读取，已跳过查重；仍可正常保存");
       } finally {
         setImageHashBusy(false);
       }
@@ -220,7 +220,7 @@ export function WardrobeCreateView() {
   if (modules && !isModuleEnabled(modules, "wardrobe")) {
     return (
       <div className="flex flex-col gap-4">
-        <PageHeader title="物品建档" subtitle="P1 消费档案 · 图片哈希去重" />
+        <PageHeader title="物品建档" subtitle="记下买回来的东西，随时看日均成本" />
         <ModuleDisabledCard moduleKey="wardrobe" />
       </div>
     );
@@ -230,7 +230,7 @@ export function WardrobeCreateView() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="物品建档"
-        subtitle="录入名称、价格与日期 · 图片只在浏览器本地计算哈希，原图不上传"
+        subtitle="录入名称、价格与日期，随时看这件东西每天花多少钱"
         action={
           <Link
             href="/wardrobe"
@@ -281,7 +281,7 @@ export function WardrobeCreateView() {
                 className={cx(fieldClass(errors.price), "nums text-[15px] font-bold")}
               />
               <span className={cx("text-[9px]", errors.price ? "text-alert-ink" : "text-ink-4")}>
-                {errors.price ?? (priceIsZero ? "价格为 0：允许保存，日均成本会显示 ¥0.00" : "保存时转整数「分」")}
+                {errors.price ?? (priceIsZero ? "价格为 0：允许保存，日均成本会显示 ¥0.00" : "最多两位小数")}
               </span>
             </label>
 
@@ -369,19 +369,14 @@ export function WardrobeCreateView() {
 
               <div className="min-w-0 flex-1 text-[9.5px] leading-relaxed">
                 {imageHashBusy ? (
-                  <p className="text-ink-4">正在本地计算哈希…</p>
+                  <p className="text-ink-4">正在读取图片…</p>
                 ) : imageMessage ? (
                   <p className={duplicateOf ? "text-warn-ink" : "text-ink-4"}>{imageMessage}</p>
                 ) : (
                   <p className="text-ink-4">
-                    支持 jpg / png / webp，单张不超过 5MB。原图不上传，只把内容哈希交给后端去重。
+                    支持 jpg / png / webp，单张不超过 5MB。保存时会自动查重，同一张图不会重复占用空间。
                   </p>
                 )}
-                {imageHash ? (
-                  <p className="mt-1 break-all font-mono text-[8.5px] text-ink-4">
-                    sha256:{imageHash.slice(0, 16)}…
-                  </p>
-                ) : null}
               </div>
             </div>
           </div>
@@ -477,11 +472,11 @@ export function WardrobeCreateView() {
             <CardHeader title="本地优先" />
             <p className="flex items-start gap-1.5 px-4 pb-3 text-[9px] leading-relaxed text-ink-4">
               <ShieldCheck size={11} className="mt-0.5 shrink-0 text-mint-ink" />
-              图片只在浏览器内计算 SHA-256，接口只收到哈希；原图不会离开这台设备。
+              图片只在这台设备上处理，不会离开你的设备。
             </p>
             <p className="px-4 pb-4 text-[9px] leading-relaxed text-ink-4">
-              <Chip tone="lilac">P1</Chip>
-              <span className="ml-1.5 align-middle">模块关闭时本页只显示 403 兜底，不影响记账。</span>
+              <Chip tone="lilac">可关闭</Chip>
+              <span className="ml-1.5 align-middle">关闭衣橱模块后，这一页会整块隐藏，不影响记账。</span>
             </p>
           </Card>
         </div>

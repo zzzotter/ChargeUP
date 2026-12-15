@@ -120,7 +120,7 @@ export function IntentsView() {
   if (modules && !isModuleEnabled(modules, "intents")) {
     return (
       <div className="flex flex-col gap-4">
-        <PageHeader title="购买意图" subtitle="P2 消费干预 · 冷静期" />
+        <PageHeader title="购买意图" subtitle="想买先记下来，冷静 48 小时再决定" />
         <ModuleDisabledCard moduleKey="intents" />
       </div>
     );
@@ -130,7 +130,7 @@ export function IntentsView() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="购买意图"
-        subtitle="P2 消费干预 · 想买先记下来，冷静 48 小时再决定"
+        subtitle="想买先记下来，冷静 48 小时再决定"
         action={
           <ButtonLink href="/intents/new">
             <Plus size={12} />

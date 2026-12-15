@@ -187,7 +187,7 @@ export function WardrobeDetailView({ id }: { id: string }) {
   if (modules && !isModuleEnabled(modules, "wardrobe")) {
     return (
       <div className="flex flex-col gap-4">
-        <PageHeader title="物品详情" subtitle="P1 消费档案" />
+        <PageHeader title="物品详情" subtitle="穿着时间线与日均成本" />
         <ModuleDisabledCard moduleKey="wardrobe" />
       </div>
     );
@@ -227,7 +227,7 @@ export function WardrobeDetailView({ id }: { id: string }) {
         <Card>
           <ErrorState
             title="物品不存在或已移入回收"
-            description={`${loadError ?? "记录不存在"}　软删除后不再出现在衣橱与详情里，或链接里的编号不正确。`}
+            description={`${loadError ?? "记录不存在"}　它可能已经被移出衣橱，也可能是链接里的编号不正确。`}
             onRetry={() => setReloadKey((key) => key + 1)}
             extra={
               <ButtonLink href="/wardrobe" variant="ghost">
@@ -276,7 +276,7 @@ export function WardrobeDetailView({ id }: { id: string }) {
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-[12px] font-semibold">编辑物品</h2>
             <div className="flex items-center gap-1.5">
-              <Chip tone="lilac">P1</Chip>
+          <Chip tone="lilac">衣橱</Chip>
               {item.firstWornAt ? <Chip tone="mint">已穿 {item.daysSince} 天</Chip> : <Chip tone="warn">首穿未填</Chip>}
             </div>
           </div>
@@ -304,7 +304,7 @@ export function WardrobeDetailView({ id }: { id: string }) {
                 className={cx(fieldClass(errors.price), "nums text-[15px] font-bold")}
               />
               <span className={cx("text-[9px]", errors.price ? "text-alert-ink" : "text-ink-4")}>
-                {errors.price ?? (priceCents === 0 ? "价格为 0：允许保存，日均成本显示 ¥0.00" : "保存时转整数「分」")}
+                {errors.price ?? (priceCents === 0 ? "价格为 0：允许保存，日均成本显示 ¥0.00" : "最多两位小数")}
               </span>
             </label>
 
@@ -375,7 +375,7 @@ export function WardrobeDetailView({ id }: { id: string }) {
             <span className="ml-auto">
               {confirmDelete ? (
                 <span className="flex items-center gap-1.5">
-                  <span className="text-[9.5px] text-alert-ink">确认移入回收？</span>
+                  <span className="text-[9.5px] text-alert-ink">确认移出衣橱？</span>
                   <Button
                     variant="tiny"
                     onClick={() => void handleDelete()}
@@ -390,7 +390,7 @@ export function WardrobeDetailView({ id }: { id: string }) {
               ) : (
                 <Button variant="tiny" onClick={() => setConfirmDelete(true)}>
                   <Trash2 size={11} />
-                  移入回收（软删除）
+                  移出衣橱
                 </Button>
               )}
             </span>
@@ -401,7 +401,7 @@ export function WardrobeDetailView({ id }: { id: string }) {
           <Card className="p-4">
             <h2 className="text-[11px] font-semibold text-ink-2">日均成本</h2>
             <div className="mt-2 rounded-sm bg-mint-50 px-3 py-3 text-center">
-              <p className="text-[8.5px] tracking-wide text-mint-ink">今天的口径</p>
+              <p className="text-[8.5px] tracking-wide text-mint-ink">今天的日均成本</p>
               <p className="nums mt-0.5 text-[22px] font-bold leading-tight text-mint-ink">
                 {formatCents(item.dailyCost)}
               </p>
@@ -502,11 +502,11 @@ export function WardrobeDetailView({ id }: { id: string }) {
           <Card flat>
             <CardHeader title="数据说明" />
             <ul className="flex flex-col gap-1.5 px-4 pb-4 text-[9.5px] leading-relaxed text-ink-4">
-              <li>· 价格以整数「分」存储，展示时统一格式化。</li>
+              <li>· 价格按购入价记录，日均成本自动换算。</li>
               <li>· 日均成本 = 购入价 ÷ max(1, 已穿天数)，随日期每天重算。</li>
-              <li>· 删除为软删除（写 deletedAt），不做物理删除。</li>
+              <li>· 删除只是移出衣橱，记录不会被永久抹掉。</li>
               {item.imageHash ? (
-                <li className="break-all">· 图片哈希：{item.imageHash.slice(0, 16)}…</li>
+                <li>· 图片：已记录，可在建档页重新上传。</li>
               ) : (
                 <li>· 未关联图片。</li>
               )}

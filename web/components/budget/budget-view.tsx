@@ -133,13 +133,13 @@ export function BudgetView() {
       setMonth(saved.month);
       setBudget(saved);
       hydrate(saved);
-      setNotice({ tone: "ok", text: `已保存 ${saved.month} 的预算，阈值立即生效（跨线会生成新的预警事件）` });
+      setNotice({ tone: "ok", text: `已保存 ${saved.month} 的预算，提醒线立即生效` });
       await load(true);
     } catch (err) {
       const detail = err instanceof ApiError ? err.fieldErrors[0] : undefined;
       setNotice({
         tone: "err",
-        text: detail ? `${detail.reason}（${detail.field}）` : err instanceof ApiError ? err.message : "保存失败",
+        text: detail ? detail.reason : err instanceof ApiError ? err.message : "保存失败",
       });
     } finally {
       setSaving(false);
@@ -169,7 +169,7 @@ export function BudgetView() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="预算与预警"
-        subtitle={`${month} · 双阈值：跨预警线触发一次 WARN，跨告警线触发一次 ALERT`}
+        subtitle={`${month} · 花到预警线提醒一次，花到告警线再提醒一次`}
         action={
           <Link
             href="/"
@@ -220,7 +220,7 @@ export function BudgetView() {
           <div className="flex flex-col gap-3">
             <Card className="p-4">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-[12px] font-semibold">月度预算与双阈值</h2>
+                <h2 className="text-[12px] font-semibold">月度预算与提醒线</h2>
                 <div className="flex items-center gap-1.5">
                   <Chip>{month} 生效</Chip>
                   {unread > 0 ? <Chip tone={ratio >= alertValue ? "alert" : "warn"}>{unread} 条未读</Chip> : null}
@@ -237,7 +237,7 @@ export function BudgetView() {
                     className={`${fieldClass(errors.amount)} nums text-[15px] font-bold`}
                   />
                   <span className={cx("text-[9px]", errors.amount ? "text-alert-ink" : "text-ink-4")}>
-                    {errors.amount ?? "保存时转整数分"}
+                    {errors.amount ?? "最多两位小数"}
                   </span>
                 </label>
 
@@ -268,7 +268,7 @@ export function BudgetView() {
                 </div>
 
                 <label className="flex flex-col gap-1.5">
-                  <span className="text-[9.5px] text-ink-3">预警线 warnThreshold（%）</span>
+                  <span className="text-[9.5px] text-ink-3">预警线（%）</span>
                   <input
                     value={warn}
                     onChange={(event) => setWarn(event.target.value)}
@@ -276,12 +276,12 @@ export function BudgetView() {
                     className={fieldClass(errors.warn)}
                   />
                   <span className={cx("text-[9px]", errors.warn ? "text-alert-ink" : "text-ink-4")}>
-                    {errors.warn ?? "取值 1–100%，默认 80%；跨线产生一条 WARN 事件"}
+                    {errors.warn ?? "取值 1–100%，默认 80%；越过这条线会提醒一次"}
                   </span>
                 </label>
 
                 <label className="flex flex-col gap-1.5">
-                  <span className="text-[9.5px] text-ink-3">告警线 alertThreshold（%）</span>
+                  <span className="text-[9.5px] text-ink-3">告警线（%）</span>
                   <input
                     value={alert}
                     onChange={(event) => setAlert(event.target.value)}
@@ -289,7 +289,7 @@ export function BudgetView() {
                     className={fieldClass(errors.alert)}
                   />
                   <span className={cx("text-[9px]", errors.alert ? "text-alert-ink" : "text-ink-4")}>
-                    {errors.alert ?? "取值 1–100%，默认 100%；跨线产生一条 ALERT 事件"}
+                    {errors.alert ?? "取值 1–100%，默认 100%；越过这条线会再提醒一次"}
                   </span>
                 </label>
               </div>
@@ -316,7 +316,7 @@ export function BudgetView() {
                   <RotateCcw size={11} />
                   恢复默认值
                 </Button>
-                <span className="ml-auto text-[9px] text-ink-4">同一阈值在同一月内只触发一次</span>
+                <span className="ml-auto text-[9px] text-ink-4">同一条线每个月只提醒一次</span>
               </div>
             </Card>
 
@@ -338,7 +338,7 @@ export function BudgetView() {
                 <Divider className="mb-2" />
                 {alerts.length === 0 ? (
                   <p className="py-6 text-center text-[10px] text-ink-4">
-                    本月还没有跨线事件。把预算调低，或继续记账直到超过 80% 就会出现在这里。
+                    本月还没有提醒。继续记账，越过预警线或告警线时会出现在这里。
                   </p>
                 ) : (
                   <ul className="flex flex-col">
@@ -427,14 +427,14 @@ export function BudgetView() {
               <ul className="flex flex-col gap-1.5 px-4 pb-4 text-[9.5px] leading-relaxed text-ink-4">
                 <li className="flex items-start gap-1.5">
                   <TriangleAlert size={11} className="mt-0.5 shrink-0" />
-                  达到 80% 触发一次 WARN，达到 100% 触发一次 ALERT。
+                  花到预警线提醒一次，花到告警线再提醒一次。
                 </li>
                 <li className="flex items-start gap-1.5">
                   <BellRing size={11} className="mt-0.5 shrink-0" />
-                  同一阈值在同一月份只触发一次；换月重新计算。
+                  同一条线每月只提醒一次，换月重新计算。
                 </li>
-                <li>· 统计口径与仪表盘一致：剔除转账、扣回已关联退款。</li>
-                <li>· 预算按月生效；修改阈值后，下一次统计会重新判断是否跨线。</li>
+                <li>· 与仪表盘一致：转账不算支出，已关联的退款会冲减支出。</li>
+                <li>· 预算按月生效；改完提醒线，下一条记录就会按新线判断。</li>
               </ul>
             </Card>
           </div>

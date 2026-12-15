@@ -42,7 +42,7 @@ const ENTRIES: Array<{
   {
     href: "/wardrobe",
     label: "衣橱物品",
-    desc: "P1 消费档案与日均成本",
+    desc: "买回来的东西每天花多少钱",
     icon: Shirt,
     moduleKey: "wardrobe",
     tone: "mint",
@@ -50,7 +50,7 @@ const ENTRIES: Array<{
   {
     href: "/intents",
     label: "购买意图",
-    desc: "P2 冷静期与决策",
+    desc: "想买的东西先冷静 48 小时",
     icon: Target,
     moduleKey: "intents",
     tone: "lilac",
@@ -58,14 +58,14 @@ const ENTRIES: Array<{
   {
     href: "/categories",
     label: "分类与规则",
-    desc: "分类、关键词规则与干跑测试",
+    desc: "分类与关键词规则",
     icon: Tags,
     tone: "default",
   },
   {
     href: "/budget",
     label: "预算与预警",
-    desc: "月度预算与双阈值事件",
+    desc: "月度预算与提醒线",
     icon: Gauge,
     tone: "default",
   },
@@ -86,10 +86,10 @@ const TONE_CLASS = {
 } as const;
 
 const PRIVACY = [
-  "金额与时间只存本机数据库，不做任何上报；截图 OCR 在浏览器本地完成，原图不上传。",
-  "AI 劝阻由服务端调用，密钥只存在于后端环境变量，前端永远拿不到。",
-  "金额一律整数「分」入库；财务记录只做软删除（写 deletedAt），不物理删除。",
-  "单人自托管：没有账号体系与多租户，端口默认只绑定回环地址。",
+  "账目只保存在你自己的设备上，不会上传，也不做任何统计上报；截图识别也在这台设备上完成。",
+  "智能建议由服务器生成，密钥不经过页面，你也不会在浏览器里看到它。",
+  "账目不会被永久抹掉：删除只是把记录移出账本，数据仍留在你自己的库里。",
+  "单人使用：没有账号体系，服务默认只在本机可访问。",
 ];
 
 export function SettingsHub() {
@@ -136,7 +136,7 @@ export function SettingsHub() {
       <Card>
         <CardHeader
           title="数据与隐私"
-          hint="四条红线"
+          hint="四条承诺"
           action={<Chip tone="mint">本地优先</Chip>}
         />
         <ul className="flex flex-col gap-2 px-4 pb-4">
@@ -150,16 +150,16 @@ export function SettingsHub() {
       </Card>
 
       <Card flat>
-        <CardHeader title="关于设置项" action={<Chip>P17</Chip>} />
+        <CardHeader title="关于设置项" />
         <ul className="flex flex-col gap-1.5 px-4 pb-4 text-[9.5px] leading-relaxed text-ink-4">
           <li className="flex items-start gap-1.5">
             <SettingsIcon size={11} className="mt-0.5 shrink-0" />
-            时薪（P2 工时换算的唯一来源）目前可在「购买意图 → 详情 → AI 劝阻卡」内就地设置。
+            时薪（用来把价格换算成工时）目前可在「购买意图 → 详情 → 智能劝阻卡」内就地设置。
           </li>
           <li className="flex items-start gap-1.5">
             <Lock size={11} className="mt-0.5 shrink-0" />
-            默认人设与时薪的集中编辑、P1 / P2 / 反馈文案开关，将在设置页后续版本补齐；
-            当前开关已生效于导航与路由（关闭后入口整块隐藏）。
+            默认语气、时薪的集中编辑，以及衣橱 / 购买意图 / 反馈文案的开关，会在后续版本补齐；
+            现在的开关已经对入口生效：关闭后入口整块隐藏。
           </li>
         </ul>
       </Card>

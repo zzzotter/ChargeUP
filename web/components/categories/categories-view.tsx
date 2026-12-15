@@ -168,7 +168,7 @@ export function CategoriesView() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="分类与规则"
-        subtitle="分类体系与自动匹配规则 · 双向可维护"
+        subtitle="分类与关键词规则，决定每笔账怎么归档"
         action={
           <ButtonLink href="/inbox" variant="ghost">
             查看待分类
@@ -391,7 +391,7 @@ export function CategoriesView() {
           <Card>
             <CardHeader
               title="关键词规则"
-              hint="优先级：用户规则 > 内置词库 > 未分类"
+              hint="匹配顺序：你的规则 > 内置词库 > 未分类"
               action={<Chip>{rules.length} 条</Chip>}
             />
             <div className="flex flex-col gap-2 px-4 pb-4">
@@ -491,7 +491,7 @@ export function CategoriesView() {
           </Card>
 
           <Card flat>
-            <CardHeader title="规则测试器" hint="干跑，不写库" />
+            <CardHeader title="规则测试器" hint="只试算，不保存" />
             <div className="flex flex-col gap-2 px-4 pb-4">
               <div className="flex items-center gap-1.5">
                 <input
@@ -531,17 +531,17 @@ export function CategoriesView() {
                       命中规则「{testResult.keyword}」→{" "}
                       <span className="font-semibold text-coral-ink">{testResult.categoryName}</span>
                       <span className="text-ink-4">
-                        （{testResult.source === "USER" ? "用户规则，优先级 1" : "内置词库"}）
+                        （{testResult.source === "USER" ? "你的规则，优先匹配" : "内置词库"}）
                       </span>
                     </>
                   ) : (
                     <span className="text-warn-ink">
-                      未命中任何规则 → 进入待分类收件箱（categoryId = null）
+                      没有匹配到任何规则 → 这笔交易会进入待分类收件箱
                     </span>
                   )}
                 </p>
               ) : (
-                <p className="text-[9.5px] text-ink-4">输入商户名试算命中结果，不产生副作用。</p>
+                <p className="text-[9.5px] text-ink-4">输入商户名可以试算匹配结果，不会影响任何数据。</p>
               )}
             </div>
           </Card>

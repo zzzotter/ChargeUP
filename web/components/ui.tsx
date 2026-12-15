@@ -276,7 +276,7 @@ export function ErrorState({
       </span>
       <p className="text-xs font-semibold text-ink-2">{title}</p>
       <p className="max-w-[22rem] text-[10px] leading-relaxed text-ink-4">
-        {description ?? "请求没有成功。可重试一次，或检查后端是否已启动。"}
+        {description ?? "这次没有成功，可以重试一次。"}
       </p>
       <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
         {onRetry ? (
@@ -295,12 +295,4 @@ export function ErrorState({
 
 export function Divider({ className }: { className?: string }) {
   return <hr className={cx("border-0 border-t border-line-soft", className)} />;
-}
-
-export function DevNote({ children }: { children: ReactNode }) {
-  return (
-    <p className="rounded-sm border border-dashed border-line bg-canvas px-3 py-2 text-[9.5px] leading-relaxed text-ink-4">
-      {children}
-    </p>
-  );
 }

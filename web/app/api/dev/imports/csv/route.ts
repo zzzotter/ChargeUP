@@ -38,7 +38,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           code: "DEV_STUB_LIMIT",
-          message: "开发模式暂不支持 .xlsx 文件解析，请将 NEXT_PUBLIC_API_BASE 指向真实后端后重试。",
+      message: "当前为本地演示模式，暂不支持 .xlsx 账单；连接正式服务后即可导入微信账单。",
         },
         { status: 422 },
       );

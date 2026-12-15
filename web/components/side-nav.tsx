@@ -69,9 +69,9 @@ export function SideNav({
       </nav>
 
       <p className="border-t border-line-soft px-4 py-3 text-[9px] leading-relaxed text-ink-4">
-        金额均以「分」入库
+        账目只保存在你自己的设备上
         <br />
-        展示层统一格式化
+        不上传、不共享
       </p>
     </aside>
   );

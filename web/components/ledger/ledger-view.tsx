@@ -5,8 +5,8 @@ import { useCallback, useEffect, useState } from "react";
 
 import { LedgerFilterBar } from "@/components/ledger/filter-bar";
 import { TransactionTable, type LoadStatus } from "@/components/ledger/transaction-table";
-import { ButtonLink, Card, CardHeader, DevNote, Divider, PageHeader } from "@/components/ui";
-import { ApiError, getMonthSummary, listTransactions, USING_DEV_STUB } from "@/lib/api/client";
+import { ButtonLink, Card, CardHeader, Divider, PageHeader } from "@/components/ui";
+import { ApiError, getMonthSummary, listTransactions } from "@/lib/api/client";
 import type { LedgerFilters, MonthSummary, TxDirection, TxPage, TxSource } from "@/lib/api/types";
 import { currentMonth } from "@/lib/clock";
 import { formatCents } from "@/lib/format";
@@ -141,25 +141,6 @@ export function LedgerView() {
         />
         <MonthSummary summary={summary} month={month} />
       </div>
-
-      <DevNote>
-        数据来自 <code className="font-mono">{USING_DEV_STUB ? "/api/dev（开发桩）" : process.env.NEXT_PUBLIC_API_BASE}</code>
-        ：筛选与分页已写入 URL（可直接复制地址分享），请求走 <code className="font-mono">lib/api/client.ts</code>。
-        后端就绪后在 <code className="font-mono">.env.local</code> 里设置{" "}
-        <code className="font-mono">NEXT_PUBLIC_API_BASE</code> 即可切换，无需改页面。
-        {USING_DEV_STUB ? (
-          <button
-            type="button"
-            onClick={async () => {
-              await fetch("/api/dev/fail", { method: "POST" });
-              setReloadKey((key) => key + 1);
-            }}
-            className="ml-1 underline decoration-dotted underline-offset-2 hover:text-ink-2"
-          >
-            模拟一次 500
-          </button>
-        ) : null}
-      </DevNote>
     </div>
   );
 }
@@ -193,7 +174,9 @@ function MonthSummary({ summary, month }: { summary: MonthSummary | null; month:
           <span className="text-ink-3">疑似重复</span>
           <span className="nums font-semibold">{summary ? `${summary.duplicate} 笔` : "—"}</span>
         </div>
-        <p className="mt-1 text-[9px] leading-relaxed text-ink-4">金额入库为整数分，展示层统一格式化</p>
+        <p className="mt-1 text-[9px] leading-relaxed text-ink-4">
+          转账不计收支，退款会冲减支出
+        </p>
       </div>
     </Card>
   );

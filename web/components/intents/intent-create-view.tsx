@@ -141,7 +141,7 @@ export function IntentCreateView() {
   if (modules && !isModuleEnabled(modules, "intents")) {
     return (
       <div className="flex flex-col gap-4">
-        <PageHeader title="新建意图" subtitle="P2 消费干预" />
+        <PageHeader title="新建意图" subtitle="想买的东西先记下来，再决定要不要买" />
         <ModuleDisabledCard moduleKey="intents" />
       </div>
     );
@@ -309,7 +309,7 @@ export function IntentCreateView() {
                 className={cx(fieldClass(errors.price), "nums text-[15px] font-bold")}
               />
               <span className={cx("text-[9px]", errors.price ? "text-alert-ink" : "text-ink-4")}>
-                {errors.price ?? "保存时转整数「分」，必须大于 0"}
+            {errors.price ?? "必须大于 0，最多两位小数"}
               </span>
             </label>
 
@@ -412,8 +412,8 @@ export function IntentCreateView() {
                   2
                 </span>
                 <span>
-                  <span className="font-semibold">到期看 AI 劝阻</span>
-                  <span className="block text-ink-4">人设切换与工时换算，超时会降级为模板文案</span>
+            <span className="font-semibold">到期看劝阻建议</span>
+            <span className="block text-ink-4">可切换语气、换算成工时；生成不出来时用默认文案</span>
                 </span>
               </li>
               <li className="flex items-start gap-2">

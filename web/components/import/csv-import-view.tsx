@@ -6,7 +6,6 @@ import {
   ArrowLeft,
   Check,
   Download,
-  FileSpreadsheet,
   RefreshCw,
   TriangleAlert,
   Upload,
@@ -22,12 +21,6 @@ type Busy = null | "uploading";
 
 const MAX_SIZE = 10 * 1024 * 1024;
 const STEPS = ["选择文件", "导入结果"] as const;
-
-const SAMPLES = [
-  { name: "alipay-2026-11.csv", label: "支付宝样例", hint: "GBK · 24 行表头" },
-  { name: "wechat-2026-11.csv", label: "微信样例", hint: "UTF-8 · 16 行表头" },
-  { name: "no-header.csv", label: "坏文件", hint: "验证报错提示" },
-];
 
 function csvCell(value: string | number): string {
   let text = String(value ?? "");
@@ -68,29 +61,12 @@ export function CsvImportView() {
         refreshInbox();
       } catch (err) {
         setReport(null);
-        setError(err instanceof ApiError ? err.message : "导入失败，请检查文件或后端是否已启动");
+        setError(err instanceof ApiError ? err.message : "导入失败，请稍后重试");
       } finally {
         setBusy(null);
       }
     },
     [refreshInbox],
-  );
-
-  const loadSample = useCallback(
-    async (name: string) => {
-      setError(null);
-      setBusy("uploading");
-      try {
-        const response = await fetch(`/samples/${name}`);
-        if (!response.ok) throw new Error("sample missing");
-        const blob = await response.blob();
-        await upload(new File([blob], name, { type: "text/csv" }));
-      } catch {
-        setError("样例文件加载失败");
-        setBusy(null);
-      }
-    },
-    [upload],
   );
 
   function reset() {
@@ -123,7 +99,7 @@ export function CsvImportView() {
         <div>
           <h1 className="text-[15px] font-bold tracking-tight">账单导入</h1>
           <p className="mt-1 text-[11px] text-ink-3">
-            支付宝 / 微信导出文件（CSV / XLSX）· 服务端解析、GBK 自动识别、按（来源 + 交易单号）幂等去重
+            支付宝 / 微信导出的账单 · 自动跳过表头与重复记录，导入一次即可入账
           </p>
         </div>
         <Link
@@ -179,7 +155,7 @@ export function CsvImportView() {
         <Card className="p-4">
           <CardHeader
             title="选择账单文件"
-            hint="≤10MB；解析入库一次完成，重复单号自动跳过"
+            hint="≤10MB；选好文件就直接导入，重复单号自动跳过"
             action={<Chip>CSV / XLSX</Chip>}
           />
 
@@ -203,10 +179,10 @@ export function CsvImportView() {
           >
             <Upload size={18} className="text-ink-4" />
             <span className="text-[11px] font-semibold">
-              {busy === "uploading" ? "上传并解析中…" : "拖拽 CSV / XLSX 到这里，或点击选择文件"}
+              {busy === "uploading" ? "正在导入…" : "把账单文件拖到这里，或点击选择文件"}
             </span>
             <span className="text-[9.5px] text-ink-4">
-              支付宝（CSV / GBK）· 微信（CSV / XLSX）
+              支付宝、微信导出的 CSV / XLSX 都可以
             </span>
             <input
               ref={inputRef}
@@ -219,22 +195,6 @@ export function CsvImportView() {
               }}
             />
           </label>
-
-          <div className="flex flex-wrap items-center gap-2 px-4 pb-4 pt-3">
-            <span className="text-[9.5px] text-ink-4">没有文件？用内置样例跑一遍：</span>
-            {SAMPLES.map((sample) => (
-              <Button
-                key={sample.name}
-                variant="tiny"
-                onClick={() => void loadSample(sample.name)}
-                className={cx(busy === "uploading" && "pointer-events-none opacity-60")}
-              >
-                <FileSpreadsheet size={11} />
-                {sample.label}
-                <span className="text-ink-4">{sample.hint}</span>
-              </Button>
-            ))}
-          </div>
 
           {busy === "uploading" ? (
             <div className="flex flex-col gap-2 px-4 pb-4">
@@ -261,7 +221,9 @@ export function CsvImportView() {
             <Card className="p-3">
               <p className="text-[9.5px] text-ink-3">新建</p>
               <p className="nums text-[18px] font-bold text-mint-ink">{report.created}</p>
-              <p className="text-[8.5px] text-ink-4">耗时 {report.durationMs}ms</p>
+              <p className="text-[8.5px] text-ink-4">
+                用时 {(report.durationMs / 1000).toFixed(1)} 秒
+              </p>
             </Card>
             <Card className="p-3">
               <p className="text-[9.5px] text-ink-3">重复跳过</p>
@@ -296,7 +258,7 @@ export function CsvImportView() {
                     className="border-b border-line-soft px-4 py-2 text-[10px] last:border-b-0"
                   >
                     <div className="flex items-center gap-2">
-                      <span className="w-9 shrink-0 text-ink-4">L{item.rowNumber}</span>
+                      <span className="w-12 shrink-0 text-ink-4">第 {item.rowNumber} 行</span>
                       <span className="min-w-0 flex-1 truncate text-alert-ink">{item.reason}</span>
                     </div>
                     {item.raw ? (

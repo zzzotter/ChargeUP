@@ -7,29 +7,29 @@ const ENTRIES = [
   {
     icon: Upload,
     title: "导入账单文件",
-    description: "支付宝 / 微信导出的 CSV，自动跳过表头、处理 GBK 乱码并按（来源 + 交易单号）幂等去重。",
-    chips: ["支付宝 24 行表头", "微信 16 行", "CSV", "GBK", "≤10MB"],
+    description: "用支付宝 / 微信导出的账单文件，自动跳过表头与重复记录，重复导入不会重复记账。",
+    chips: ["支付宝", "微信", "≤10MB"],
     href: "/import/csv",
     action: "选择文件",
-    day: null,
+    status: null,
   },
   {
     icon: ImageIcon,
-    title: "截图识别（本地 OCR）",
-    description: "上传账单列表截图，浏览器本地识别，原图不上传服务端；识别结果逐条校对后入账。",
-    chips: ["最多 8 张", "PNG / JPG", "不上传原图", "可在浏览器禁用"],
+    title: "截图识别",
+    description: "上传账单列表截图，在这台设备上识别，图片不会上传；识别结果逐条校对后入账。",
+    chips: ["最多 8 张", "PNG / JPG", "图片不外传"],
     href: null,
     action: null,
-    day: "第 19 天",
+    status: "即将开放",
   },
   {
     icon: PenLine,
     title: "快捷填写",
     description: "无单号、无明细的一笔收支，30 秒录入；时间留空默认 12:00。",
-    chips: ["来源 MANUAL", "自动分类", "无需单号"],
+    chips: ["手动记账", "自动分类", "无需单号"],
     href: "/import/quick",
     action: "开始填写",
-    day: null,
+    status: null,
   },
 ];
 
@@ -59,7 +59,7 @@ export default function ImportPage() {
                 {entry.href && entry.action ? (
                   <ButtonLink href={entry.href}>{entry.action}</ButtonLink>
                 ) : (
-                  <Chip tone="warn">{entry.day}实现</Chip>
+                  <Chip tone="warn">{entry.status}</Chip>
                 )}
               </div>
             </Card>

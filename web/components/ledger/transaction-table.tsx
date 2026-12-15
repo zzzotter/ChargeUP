@@ -47,7 +47,7 @@ export function TransactionTable({
 }) {
   const lastPage = page ? Math.max(1, Math.ceil(page.total / page.pageSize)) : 1;
   const excludedText = excluded
-    ? `已剔除 ${excluded.transfers} 笔转账 / ${excluded.refunds} 笔退款`
+    ? `${excluded.transfers} 笔转账与 ${excluded.refunds} 笔退款不计入支出`
     : "转账与退款不计入支出";
 
   return (

@@ -126,7 +126,7 @@ export function WardrobeView() {
   if (modules && !isModuleEnabled(modules, "wardrobe")) {
     return (
       <div className="flex flex-col gap-4">
-        <PageHeader title="衣橱物品" subtitle="P1 消费档案 · 日均成本" />
+        <PageHeader title="衣橱物品" subtitle="买回来的东西，每天到底花多少钱" />
         <ModuleDisabledCard moduleKey="wardrobe" />
       </div>
     );
@@ -136,7 +136,7 @@ export function WardrobeView() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="衣橱物品"
-        subtitle="P1 消费档案 · 买回来的东西每天到底花多少钱"
+        subtitle="买回来的东西，每天到底花多少钱"
         action={
           <ButtonLink href="/wardrobe/new">
             <Plus size={12} />
@@ -293,7 +293,7 @@ export function WardrobeView() {
 
         <div className="flex flex-col gap-3">
           <Card>
-            <CardHeader title="日均成本 Top3" hint="全量口径" />
+            <CardHeader title="日均成本 Top3" hint="全部物品" />
             <div className="px-4 pb-4">
               {topItems.length === 0 ? (
                 <p className="py-4 text-center text-[10px] text-ink-4">建档后这里会挑出最「烧钱」的三件。</p>
@@ -349,7 +349,7 @@ export function WardrobeView() {
             <ul className="flex flex-col gap-1.5 px-4 pb-4 text-[9.5px] leading-relaxed text-ink-4">
               <li className="flex items-start gap-1.5">
                 <Sparkles size={11} className="mt-0.5 shrink-0" />
-                日均成本 = 购入价 ÷ max(1, 已穿天数)。
+            日均成本 = 购入价 ÷ 已穿天数（不足 1 天按 1 天算）。
               </li>
               <li>· 首穿日期留空时按 1 天计，页面不报错。</li>
               <li>· 穿得越久，日均成本越低，越「值回票价」。</li>

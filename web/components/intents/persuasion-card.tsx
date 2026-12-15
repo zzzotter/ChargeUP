@@ -193,7 +193,7 @@ export function PersuasionCard({ intentId, enabled }: { intentId: string; enable
             </span>
           ) : null}
 
-          <span className="ml-auto text-[9px] text-ink-4">密钥仅在服务端，前端不持有</span>
+          <span className="ml-auto text-[9px] text-ink-4">由服务器生成，页面不留存任何密钥</span>
         </div>
 
         {showRate ? (
@@ -213,14 +213,14 @@ export function PersuasionCard({ intentId, enabled }: { intentId: string; enable
             >
               {savingRate ? "保存中…" : "保存"}
             </Button>
-            <span className="text-[9px] text-ink-4">仅用于工时换算，保存在服务端设置</span>
+            <span className="text-[9px] text-ink-4">仅用于工时换算，保存在你的设置里</span>
             {rateError ? <span className="text-[9px] text-alert-ink">{rateError}</span> : null}
           </div>
         ) : null}
 
         {persuasion?.degraded ? (
           <p className="mt-2 text-[9px] leading-relaxed text-ink-4">
-            AI 暂不可用或超过 8 秒，已降级为服务端模板文案；买下 / 放弃 / 延期按钮照常可用。
+              这次没能生成专属建议，先用默认文案；买下 / 放弃 / 延期照常可用。
           </p>
         ) : null}
       </div>
