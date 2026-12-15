@@ -141,6 +141,8 @@ def test_settings_defaults_and_update(api_client):
         "hourlyRate": None,
         "persona": "RATIONAL",
         "modules": {"wardrobe": True, "intents": True, "feedback": True},
+        # BE-06：账单起始日默认 1 = 自然月
+        "billingCycleStartDay": 1,
     }
 
     patched = api_client.patch(
@@ -156,6 +158,20 @@ def test_settings_defaults_and_update(api_client):
     cleared = api_client.patch(f"{BASE}/settings", json={"hourlyRate": None}).json()
     assert cleared["hourlyRate"] is None
     assert cleared["persona"] == "GENTLE"
+    # 未提交 billingCycleStartDay 时保持原值
+    assert cleared["billingCycleStartDay"] == 1
+
+
+def test_settings_billing_cycle_start_day(api_client):
+    patched = api_client.patch(f"{BASE}/settings", json={"billingCycleStartDay": 15})
+    assert patched.status_code == 200
+    assert patched.json()["billingCycleStartDay"] == 15
+    assert api_client.get(f"{BASE}/settings").json()["billingCycleStartDay"] == 15
+
+    # 越界（1–28 之外）一律拒绝
+    assert api_client.patch(f"{BASE}/settings", json={"billingCycleStartDay": 0}).status_code == 422
+    assert api_client.patch(f"{BASE}/settings", json={"billingCycleStartDay": 29}).status_code == 422
+    assert api_client.get(f"{BASE}/settings").json()["billingCycleStartDay"] == 15
 
 
 def test_settings_reject_invalid_persona(api_client):

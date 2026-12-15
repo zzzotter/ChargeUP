@@ -38,7 +38,18 @@ def test_period_bounds_are_utc_and_local_month():
     assert end == datetime(2026, 11, 30, 16, 0, tzinfo=UTC)
 
 
-def test_monthly_report_excludes_transfer_and_refund_pairs():
+def test_period_bounds_follow_custom_start_day():
+    # 账单起始日 15 日：2026-11 表示 [11-15 00:00, 12-15 00:00)（本地时区）
+    start, end = period_bounds("2026-11", TZ, start_day=15)
+    assert start == datetime(2026, 11, 14, 16, 0, tzinfo=UTC)
+    assert end == datetime(2026, 12, 14, 16, 0, tzinfo=UTC)
+    # 起始日为 28 时跨年也要正确
+    start, end = period_bounds("2026-12", TZ, start_day=28)
+    assert start == datetime(2026, 12, 27, 16, 0, tzinfo=UTC)
+    assert end == datetime(2027, 1, 27, 16, 0, tzinfo=UTC)
+
+
+def test_monthly_report_uses_gross_method():
     transactions = [
         make(1, 3250, Direction.EXPENSE, days=0, category_id=1, merchant="星巴克"),
         make(2, 3250, Direction.INCOME, days=3, category_id=9, merchant="星巴克"),
@@ -53,17 +64,39 @@ def test_monthly_report_excludes_transfer_and_refund_pairs():
         tzinfo=TZ,
     )
 
-    assert report.expense_cents == 19900
-    assert report.income_cents == 0
+    # 总额法：原支出全额保留，退款计入收入
+    assert report.expense_cents == 23150
+    assert report.income_cents == 3250
     assert report.refund_cents == 3250
     assert report.refunded_expense_cents == 3250
+    assert report.refund_income_count == 1
     assert report.transfer_excluded_cents == 10000
-    assert report.counted_transactions == 1
+    assert report.counted_transactions == 2
     assert report.refund_pair_count == 1
-    assert [item.category_name for item in report.by_category] == ["购物"]
-    assert report.by_category[0].share_bps == 10000
+    assert [item.category_name for item in report.by_category] == ["购物", "餐饮"]
+    assert report.by_category[0].share_bps == 8596
     assert len(report.daily) == 30
     assert sum(point.expense_cents for point in report.daily) == report.expense_cents
+
+
+def test_monthly_report_partial_refund_keeps_both_sides():
+    # 部分退款：原支出 100.00 全额计入支出，退回 40.00 计入收入
+    transactions = [
+        make(1, 10000, Direction.EXPENSE, days=0, category_id=1),
+        make(2, 4000, Direction.INCOME, days=2, category_id=9),
+    ]
+    report = build_monthly_report(
+        period="2026-11",
+        transactions=transactions,
+        refund_pairs=[RefundPair(original_id=1, refund_id=2)],
+        category_names={1: "购物", 9: "退款"},
+        tzinfo=TZ,
+    )
+
+    assert report.expense_cents == 10000
+    assert report.income_cents == 4000
+    assert report.expense_cents - report.income_cents == 6000
+    assert report.refund_income_count == 1
 
 
 def test_uncategorized_slice_is_named():

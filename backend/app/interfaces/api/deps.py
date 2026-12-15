@@ -14,6 +14,7 @@ from app.application.categories import CategoryService
 from app.application.imports import ImportService
 from app.application.intents import PurchaseIntentService
 from app.application.periods import resolve_timezone
+from app.application.periods import period_of
 from app.application.settings import SettingsService
 from app.application.statistics import StatisticsService
 from app.application.transactions import TransactionService
@@ -43,8 +44,19 @@ class Container:
             settings.wardrobe_image_max_bytes,
         )
 
+        # 设置/统计先装配：账期口径（账单起始日）由设置决定，后面几个服务都依赖它
+        self.user_settings = SettingsService(uow_factory, self.clock)
+
+        def start_day() -> int:
+            """账单起始日（BE-06）：每次调用现取，改了设置立即生效。"""
+            return self.user_settings.get().billing_cycle_start_day
+
         self.statistics = StatisticsService(
-            uow_factory, self.tz, self.clock, settings.refund_window_days
+            uow_factory,
+            self.tz,
+            self.clock,
+            settings.refund_window_days,
+            start_day=start_day,
         )
         self.budgets = BudgetService(
             uow_factory,
@@ -58,6 +70,7 @@ class Container:
             self.clock,
             self.tz,
             on_change=(self.budgets.ensure_events,),
+            start_day=start_day,
         )
         self.imports = ImportService(
             uow_factory,
@@ -65,9 +78,9 @@ class Container:
             self.tz,
             on_change=(self.budgets.ensure_events,),
             transactions=self.transactions,
+            start_day=start_day,
         )
         self.categories = CategoryService(uow_factory)
-        self.user_settings = SettingsService(uow_factory, self.clock)
         self.wardrobe = WardrobeService(uow_factory, self.clock, self.tz)
         self.intents = PurchaseIntentService(
             uow_factory,
@@ -83,6 +96,14 @@ class Container:
                 )
             ),
         )
+
+    def period_start_day(self) -> int:
+        """当前账单起始日（1–28，默认 1 = 自然月）。"""
+        return self.user_settings.get().billing_cycle_start_day
+
+    def current_period(self) -> str:
+        """按账单起始日判断「现在属于哪个账期」。"""
+        return period_of(self.clock.now(), self.tz, self.period_start_day())
 
 
 def get_container(request: Request) -> Container:

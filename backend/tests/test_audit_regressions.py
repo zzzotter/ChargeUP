@@ -91,7 +91,8 @@ def test_ordinary_income_is_not_treated_as_refund(api_client):
     summary = api_client.get(f"{BASE}/stats/summary", params={"month": "2027-03"}).json()
     assert summary["totalExpense"] == 10000
     assert summary["totalIncome"] == 10000
-    assert summary["excludedRefundCount"] == 0
+    # 普通收入不能被当成退款：退款笔数为 0（总额法下它照常计入收入）
+    assert summary["refundIncomeCount"] == 0
 
 
 def test_refund_keyword_does_not_pair_unrelated_merchant():

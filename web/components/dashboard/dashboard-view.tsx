@@ -40,6 +40,8 @@ import { nameOf, useCategories } from "@/lib/categories";
 import { formatCents, formatTxTime } from "@/lib/format";
 import { isPeriod } from "@/lib/period";
 import { usePeriod } from "@/lib/period-context";
+import { periodRangeLabel } from "@/lib/period";
+import { useBillingStartDay } from "@/lib/settings";
 
 type Status = "loading" | "ready" | "error";
 const RECENT_LIMIT = 5;
@@ -51,6 +53,8 @@ export function DashboardView() {
   const { month: periodMonth, setMonth: setPeriodMonth } = usePeriod();
   const monthParam = searchParams.get("month");
   const month = isPeriod(monthParam) ? monthParam : periodMonth;
+  // 账单起始日（BE-06）：决定这个账期具体覆盖哪几天
+  const startDay = useBillingStartDay();
 
   const [status, setStatus] = useState<Status>("loading");
   const [error, setError] = useState<string | null>(null);
@@ -151,7 +155,7 @@ export function DashboardView() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="仪表盘"
-        subtitle={`${month} · 本月支出、预算进度与分类分布`}
+        subtitle={`${periodRangeLabel(month, startDay)} · 支出、预算与分类分布`}
         action={
           <div className="flex flex-wrap items-center justify-end gap-2">
             <label className="flex items-center gap-1.5 rounded-sm border border-line bg-surface px-2 py-1.5 text-[10px] text-ink-2 focus-within:border-coral focus-within:ring-2 focus-within:ring-coral-100">
@@ -244,14 +248,14 @@ export function DashboardView() {
 
       {status === "ready" && !empty && summary ? (
         <>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Card className="p-4">
               <p className="text-[10px] text-ink-3">本月总支出</p>
               <p className="nums mt-1 text-[22px] font-bold tracking-tight">
                 {formatCents(summary.totalExpense)}
               </p>
               <p className="mt-1 text-[9px] text-ink-4">
-              {summary.excludedTransferCount} 笔转账与 {summary.excludedRefundCount} 笔退款不计入支出
+                {summary.excludedTransferCount} 笔转账不计收支 · {summary.refundIncomeCount} 笔退款计入收入
               </p>
             </Card>
 
@@ -260,7 +264,20 @@ export function DashboardView() {
               <p className="nums mt-1 text-[22px] font-bold tracking-tight text-mint-ink">
                 {formatCents(summary.totalIncome)}
               </p>
-              <p className="mt-1 text-[9px] text-ink-4">已关联的退款不计入收入</p>
+              <p className="mt-1 text-[9px] text-ink-4">含真实退款（总额法）</p>
+            </Card>
+
+            <Card className="p-4">
+              <p className="text-[10px] text-ink-3">净结余</p>
+              <p
+                className={cx(
+                  "nums mt-1 text-[22px] font-bold tracking-tight",
+                  summary.netBalance < 0 && "text-mint-ink",
+                )}
+              >
+                {formatCents(summary.netBalance)}
+              </p>
+              <p className="mt-1 text-[9px] text-ink-4">总支出 − 总收入 · 才是真正花掉的钱</p>
             </Card>
 
             <Card className="p-4">
@@ -285,7 +302,7 @@ export function DashboardView() {
             <Card>
               <CardHeader
                 title="近 6 个月支出趋势"
-            hint="转账与退款不计入"
+                hint="总额法：退款计入收入"
                 action={<Chip>单位：元</Chip>}
               />
               <div className="px-4 pb-3">

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query
 
-from app.application.periods import period_of
 from app.interfaces.api.deps import Container, get_container
 from app.interfaces.api.schemas import (
     CategoryStatRead,
@@ -19,7 +18,8 @@ _PERIOD_PATTERN = r"^\d{4}-(0[1-9]|1[0-2])$"
 
 
 def _current_month(month: str | None, container: Container) -> str:
-    return month or period_of(container.clock.now(), container.tz)
+    # 账期按「账单起始日」计算（BE-06），默认 1 时就是自然月
+    return month or container.current_period()
 
 
 @router.get("/summary", response_model=StatsSummaryRead, summary="仪表盘概要")

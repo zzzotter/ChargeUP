@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useState } from "react";
 import {
   ChevronRight,
   Gauge,
@@ -14,9 +15,12 @@ import {
   Upload,
 } from "lucide-react";
 
-import { Card, CardHeader, Chip, PageHeader, cx } from "@/components/ui";
+import { Button, Card, CardHeader, Chip, PageHeader, cx } from "@/components/ui";
+import { ApiError, updateSettings } from "@/lib/api/client";
 import type { ModuleKey } from "@/lib/api/types";
 import { isModuleEnabled, useModules } from "@/lib/modules";
+import { currentPeriod, periodRangeLabel } from "@/lib/period";
+import { invalidateSettings, loadSettings } from "@/lib/settings";
 
 /**
  * P17「我的」聚合页（W16：移动端「我的」聚合设置、衣橱、意图与分类管理）。
@@ -99,6 +103,53 @@ export function SettingsHub() {
     (entry) => !entry.moduleKey || isModuleEnabled(modules, entry.moduleKey),
   );
 
+  // 账期设置（FE-10）：账单起始日 1–28，保存后统计/预算/趋势都按新边界计算
+  const [startDay, setStartDay] = useState(1);
+  const [savedStartDay, setSavedStartDay] = useState(1);
+  const [savingCycle, setSavingCycle] = useState(false);
+  const [cycleNotice, setCycleNotice] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    loadSettings()
+      .then((settings) => {
+        if (!alive) return;
+        setStartDay(settings.billingCycleStartDay);
+        setSavedStartDay(settings.billingCycleStartDay);
+      })
+      .catch(() => {
+        /* 读不到设置时按默认 1（自然月）展示，不阻塞页面 */
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  async function saveStartDay() {
+    setSavingCycle(true);
+    setCycleNotice(null);
+    try {
+      const saved = await updateSettings({ billingCycleStartDay: startDay });
+      invalidateSettings();
+      setSavedStartDay(saved.billingCycleStartDay);
+      setStartDay(saved.billingCycleStartDay);
+      setCycleNotice({
+        tone: "ok",
+        text:
+          saved.billingCycleStartDay === 1
+            ? "已设为每月 1 日，统计与预算按自然月计算"
+            : `已设为每月 ${saved.billingCycleStartDay} 日，统计、预算与趋势都会按新账期计算`,
+      });
+    } catch (error) {
+      setCycleNotice({
+        tone: "err",
+        text: error instanceof ApiError ? error.message : "保存失败，请稍后重试",
+      });
+    } finally {
+      setSavingCycle(false);
+    }
+  }
+
   return (
     <div className="flex flex-col gap-4">
       <PageHeader title="我的" subtitle="快捷入口 · 数据与隐私说明" />
@@ -130,6 +181,61 @@ export function SettingsHub() {
               </Link>
             );
           })}
+        </div>
+      </Card>
+
+      <Card>
+        <CardHeader
+          title="账期设置"
+          hint="统计、预算与趋势都按这个账期计算"
+          action={<Chip tone={savedStartDay === 1 ? "default" : "coral"}>
+            {savedStartDay === 1 ? "自然月" : `每月 ${savedStartDay} 日起`}
+          </Chip>}
+        />
+        <div className="flex flex-col gap-2 px-4 pb-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[9.5px] text-ink-3">账单起始日</span>
+            <select
+              value={startDay}
+              onChange={(event) => setStartDay(Number(event.target.value))}
+              aria-label="账单起始日"
+              className="rounded-sm border border-line bg-surface px-2 py-1.5 text-[10px] text-ink-2 outline-none focus:border-coral focus:ring-2 focus:ring-coral-100"
+            >
+              {Array.from({ length: 28 }, (_, index) => index + 1).map((day) => (
+                <option key={day} value={day}>
+                  {day === 1 ? "1 日（自然月）" : `${day} 日`}
+                </option>
+              ))}
+            </select>
+            <Button
+              variant="tiny"
+              onClick={() => void saveStartDay()}
+              className={cx(
+                (savingCycle || startDay === savedStartDay) && "pointer-events-none opacity-50",
+              )}
+            >
+              {savingCycle ? "保存中…" : "保存"}
+            </Button>
+            <span className="text-[9px] text-ink-4">
+              当前账期 {periodRangeLabel(currentPeriod(savedStartDay), savedStartDay)}
+            </span>
+          </div>
+          <p className="text-[9px] leading-relaxed text-ink-4">
+            从每月这一天开始算一个新账期，到次月同一天的前一天为止；选 1 日就是自然月。
+            改完后仪表盘、账本筛选、预算与趋势都会立刻按新账期计算。
+          </p>
+          {cycleNotice ? (
+            <p
+              className={cx(
+                "rounded-sm border px-2.5 py-1.5 text-[9.5px] leading-relaxed",
+                cycleNotice.tone === "ok"
+                  ? "border-mint-100 bg-mint-50 text-mint-ink"
+                  : "border-alert-100 bg-alert-50 text-alert-ink",
+              )}
+            >
+              {cycleNotice.text}
+            </p>
+          ) : null}
         </div>
       </Card>
 

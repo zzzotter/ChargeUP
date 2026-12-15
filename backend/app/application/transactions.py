@@ -49,11 +49,14 @@ class TransactionService:
         clock: Clock,
         tz: ZoneInfo,
         on_change: Sequence[PeriodHook] = (),
+        start_day: Callable[[], int] = lambda: 1,
     ) -> None:
         self._uow_factory = uow_factory
         self._clock = clock
         self._tz = tz
         self._on_change = tuple(on_change)
+        # 账单起始日（BE-06）：影响「这笔交易属于哪个账期」，默认 1 = 自然月
+        self._start_day = start_day
 
     # ------------------------------------------------------------------ 创建
 
@@ -81,7 +84,7 @@ class TransactionService:
             saved = uow.transactions.add(transaction)
             uow.commit()
 
-        notify_periods(self._on_change, [saved.occurred_at], self._tz)
+        notify_periods(self._on_change, [saved.occurred_at], self._tz, self._start_day())
         return saved
 
     def create_screenshot(
@@ -127,7 +130,7 @@ class TransactionService:
             uow.commit()
 
         if moments:
-            notify_periods(self._on_change, moments, self._tz)
+            notify_periods(self._on_change, moments, self._tz, self._start_day())
         return ScreenshotImportResult(
             created=created,
             skipped=len(skipped_ids),
@@ -221,7 +224,9 @@ class TransactionService:
             saved = uow.transactions.update(transaction)
             uow.commit()
 
-        notify_periods(self._on_change, [original_moment, saved.occurred_at], self._tz)
+        notify_periods(
+            self._on_change, [original_moment, saved.occurred_at], self._tz, self._start_day()
+        )
         return saved
 
     def soft_delete(self, transaction_id: int, *, hard: bool = False) -> None:
@@ -237,7 +242,7 @@ class TransactionService:
             saved = uow.transactions.update(transaction)
             uow.commit()
 
-        notify_periods(self._on_change, [saved.occurred_at], self._tz)
+        notify_periods(self._on_change, [saved.occurred_at], self._tz, self._start_day())
 
     def restore(self, transaction_id: int) -> Transaction:
         with self._uow_factory() as uow:
@@ -249,7 +254,7 @@ class TransactionService:
             saved = uow.transactions.update(transaction)
             uow.commit()
 
-        notify_periods(self._on_change, [saved.occurred_at], self._tz)
+        notify_periods(self._on_change, [saved.occurred_at], self._tz, self._start_day())
         return saved
 
     def batch_soft_delete(self, transaction_ids: Sequence[int]) -> int:
@@ -276,7 +281,7 @@ class TransactionService:
             uow.commit()
 
         if moments:
-            notify_periods(self._on_change, moments, self._tz)
+            notify_periods(self._on_change, moments, self._tz, self._start_day())
         return deleted
 
     def batch_classify(self, command: BatchClassifyCommand) -> BatchClassifyResult:
@@ -334,7 +339,7 @@ class TransactionService:
             uow.commit()
 
         if moments:
-            notify_periods(self._on_change, moments, self._tz)
+            notify_periods(self._on_change, moments, self._tz, self._start_day())
         return BatchClassifyResult(
             updated=updated,
             failed=tuple(failures),

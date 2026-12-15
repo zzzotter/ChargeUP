@@ -143,12 +143,13 @@ class StatsSummaryData:
     month: str
     total_expense_cents: int
     total_income_cents: int
-    excluded_refund_count: int
+    # 总额法：计入总收入那部分退款的笔数（旧口径是「被剔除的退款笔数」）
+    refund_income_count: int
     excluded_transfer_count: int
     uncategorized_count: int
     # 前端 MonthSummary 还要求 duplicate；当前后端未持久化重复标记，恒为 0
     duplicate_count: int = 0
-    # 净结余 = 收入 - 支出（D-10：仪表盘摘要直接提供，避免前端各处重复相减）
+    # 净结余 = 总支出 − 总收入（总额法，§2.2：用户实际承担的花费）
     net_balance_cents: int = 0
 
 

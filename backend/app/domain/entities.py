@@ -248,13 +248,18 @@ class ImportRecord:
 
 @dataclass(slots=True)
 class UserSettings:
-    """用户设置（时薪、人设、模块开关）。hourly_rate_cents 为空表示不参与工时换算。"""
+    """用户设置（时薪、人设、模块开关、账单起始日）。
+
+    hourly_rate_cents 为空表示不参与工时换算；
+    billing_cycle_start_day 为账期起始日（1–28），1 等价自然月（BE-06）。
+    """
 
     hourly_rate_cents: int | None = None
     persona: Persona = Persona.RATIONAL
     module_wardrobe: bool = True
     module_intents: bool = True
     module_feedback: bool = True
+    billing_cycle_start_day: int = 1
     id: int | None = None
     updated_at: datetime | None = None
 
@@ -263,6 +268,9 @@ class UserSettings:
             self.persona = Persona(self.persona)
         if self.hourly_rate_cents is not None:
             self.hourly_rate_cents = require_positive_cents(self.hourly_rate_cents)
+        if not 1 <= int(self.billing_cycle_start_day) <= 28:
+            raise ValidationError("账单起始日需在 1–28 之间")
+        self.billing_cycle_start_day = int(self.billing_cycle_start_day)
 
     def modules(self) -> dict[str, bool]:
         return {

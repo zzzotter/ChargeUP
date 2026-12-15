@@ -102,7 +102,13 @@ export function PersuasionCard({ intentId, enabled }: { intentId: string; enable
     <Card>
       <CardHeader
         title="AI 劝阻"
-        hint={persuasion?.degraded ? "模板文案" : undefined}
+        hint={
+          status === "ready" && persuasion
+            ? persuasion.degraded
+              ? "内置文案"
+              : "智能生成"
+            : undefined
+        }
         action={
           <Button
             variant="tiny"
@@ -137,9 +143,25 @@ export function PersuasionCard({ intentId, enabled }: { intentId: string; enable
               {personaLabel(key)}
             </button>
           ))}
-          {persuasion?.degraded ? <Chip tone="warn">模板</Chip> : null}
         </div>
         <p className="mt-1 text-[9px] text-ink-4">{PERSONA_HINT[persona]}</p>
+
+        {/* 智能能力状态（FE-09）：区分「真实智能结果」与「内置文案降级」 */}
+        {status === "ready" && persuasion ? (
+          <p className="mt-2 flex flex-wrap items-center gap-1.5 text-[9px] text-ink-4">
+            {persuasion.degraded ? (
+              <>
+                <Chip tone="warn">内置文案</Chip>
+                <span>暂未接入智能服务，或这次生成超时</span>
+              </>
+            ) : (
+              <>
+                <Chip tone="mint">智能生成</Chip>
+                <span>由已接入的智能服务生成</span>
+              </>
+            )}
+          </p>
+        ) : null}
 
         {/* 劝阻正文 */}
         <div className="mt-3 min-h-[62px]">
@@ -220,7 +242,7 @@ export function PersuasionCard({ intentId, enabled }: { intentId: string; enable
 
         {persuasion?.degraded ? (
           <p className="mt-2 text-[9px] leading-relaxed text-ink-4">
-              这次没能生成专属建议，先用默认文案；买下 / 放弃 / 延期照常可用。
+            内置文案来自本地，不依赖外部服务；买下 / 放弃 / 延期照常可用。
           </p>
         ) : null}
       </div>

@@ -1,4 +1,4 @@
-"""统计用例：统一「排除转账 + 剔除退款对」口径，供仪表盘三张卡使用。"""
+"""统计用例：总额法口径（排除转账；退款计入收入），供仪表盘与账本使用。"""
 
 from __future__ import annotations
 
@@ -30,15 +30,19 @@ class StatisticsService:
         tz: ZoneInfo,
         clock: Clock,
         refund_window_days: int = DEFAULT_REFUND_WINDOW_DAYS,
+        start_day: Callable[[], int] = lambda: 1,
     ) -> None:
         self._uow_factory = uow_factory
         self._tz = tz
         self._clock = clock
         self._window = timedelta(days=refund_window_days)
+        # 账单起始日（BE-06）：账期边界与「当前账期」都以它为准
+        self._start_day = start_day
 
     def monthly(self, period: str) -> MonthlyReport:
         try:
-            start, end = month_bounds(period, self._tz)
+            start_day = self._start_day()
+            start, end = month_bounds(period, self._tz, start_day)
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
         # 多取前后各一个退款窗口，用于识别跨月退款对
@@ -58,6 +62,7 @@ class StatisticsService:
             refund_pairs=pairs,
             category_names=categories,
             tzinfo=self._tz,
+            start_day=start_day,
         )
 
     def expense_total(self, period: str) -> int:
@@ -68,7 +73,7 @@ class StatisticsService:
     def summary(self, period: str) -> StatsSummaryData:
         report = self.monthly(period)
         try:
-            start, end = month_bounds(period, self._tz)
+            start, end = month_bounds(period, self._tz, self._start_day())
         except ValueError as exc:  # pragma: no cover - monthly 已校验
             raise ValidationError(str(exc)) from exc
         with self._uow_factory() as uow:
@@ -85,15 +90,16 @@ class StatisticsService:
             month=period,
             total_expense_cents=report.expense_cents,
             total_income_cents=report.income_cents,
-            excluded_refund_count=report.refund_excluded_count,
+            refund_income_count=report.refund_income_count,
             excluded_transfer_count=report.transfer_count,
             uncategorized_count=int(uncategorized),
-            net_balance_cents=report.income_cents - report.expense_cents,
+            # 净结余 = 总支出 − 总收入（总额法，§2.2：用户实际承担的花费）
+            net_balance_cents=report.expense_cents - report.income_cents,
         )
 
     def trend(self, months: int = 6, end_period: str | None = None) -> list[MonthlyTrendPoint]:
         months = max(1, min(int(months), 24))
-        current = end_period or period_of(self._clock.now(), self._tz)
+        current = end_period or period_of(self._clock.now(), self._tz, self._start_day())
         periods = [_shift_period(current, -offset) for offset in range(months - 1, -1, -1)]
         return [
             MonthlyTrendPoint(month=period, expense_cents=self.monthly(period).expense_cents)

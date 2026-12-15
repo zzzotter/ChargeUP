@@ -4,6 +4,8 @@
  * 全局账期的持有者在 `lib/period-context.tsx`（需要 React）；
  * 这里只放纯逻辑，便于用 node:test 直接验证。
  */
+// 显式相对路径 + .ts 扩展：Node 原生 test runner 直接跑 TS 时需要（同 lib/wardrobe.ts）
+import { todayISO } from "./clock.ts";
 
 /** 账期在 URL 上的查询参数名，与后端统计接口的 month 参数一致 */
 export const PERIOD_QUERY_KEY = "month";
@@ -46,4 +48,47 @@ export function withPeriod(href: string, month: string | null | undefined): stri
   const params = new URLSearchParams(search);
   params.set(PERIOD_QUERY_KEY, month);
   return `${pathname}?${params.toString()}`;
+}
+
+/**
+ * 账期的具体起止日期（含首尾，§2.4）：起始日为 1 时就是自然月。
+ * 例：2026-11 + 15 → { start: "2026-11-15", end: "2026-12-14" }。
+ */
+export function periodRange(period: string, startDay: number = 1): { start: string; end: string } {
+  const year = Number(period.slice(0, 4));
+  const month = Number(period.slice(5, 7));
+  const day = Math.min(Math.max(Math.trunc(startDay) || 1, 1), 28);
+
+  const start = new Date(Date.UTC(year, month - 1, day));
+  // 止 = 下个账期起始日前一天
+  const end = new Date(Date.UTC(year, month, day) - 86_400_000);
+  return { start: isoDate(start), end: isoDate(end) };
+}
+
+/** 「2026-11-15 ~ 2026-12-14」，用于账期 subtitle */
+export function periodRangeLabel(period: string, startDay: number = 1): string {
+  const { start, end } = periodRange(period, startDay);
+  return `${start} ~ ${end}`;
+}
+
+/**
+ * 「现在属于哪个账期」（BE-06）：账单起始日为 15 时，12-10 仍属于 11 月账期。
+ * 首次进入应用时的默认账期用它，保证不会跳到还没开始的账期。
+ */
+export function currentPeriod(startDay: number = 1, now: Date = new Date()): string {
+  const today = todayISO(now);
+  const day = Math.min(Math.max(Math.trunc(startDay) || 1, 1), 28);
+  const year = Number(today.slice(0, 4));
+  const month = Number(today.slice(5, 7));
+  if (day > 1 && Number(today.slice(8, 10)) < day) {
+    return month === 1 ? `${year - 1}-12` : `${year}-${String(month - 1).padStart(2, "0")}`;
+  }
+  return today.slice(0, 7);
+}
+
+function isoDate(date: Date): string {
+  const year = date.getUTCFullYear();
+  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(date.getUTCDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
 }

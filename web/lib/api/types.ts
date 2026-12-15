@@ -94,14 +94,18 @@ export type Page<T> = {
 
 export type TxPage = Page<Transaction>;
 
+/** 月度汇总（总额法，BE-07 / §2.2）：支出全额、退款计入收入、净结余 = 支出 − 收入 */
 export type MonthSummary = {
   totalExpense: number;
   totalIncome: number;
   uncategorized: number;
   duplicate: number;
-  /** 统计时被剔除的转账笔数与退款笔数（§F-P0-03） */
+  /** 不计收支的转账笔数（单独统计） */
   excludedTransferCount: number;
-  excludedRefundCount: number;
+  /** 计入总收入那部分退款的笔数（旧口径：被剔除的退款笔数） */
+  refundIncomeCount: number;
+  /** 净结余 = 总支出 − 总收入；为负数表示这个账期净赚 */
+  netBalance: number;
 };
 
 export type NewTransactionInput = {
@@ -351,6 +355,8 @@ export type UserSettings = {
   hourlyRate: number | null;
   persona: Persona;
   modules: Modules;
+  /** 账单起始日（1–28）：1 = 自然月（BE-06） */
+  billingCycleStartDay: number;
 };
 
 /* ------------------------------------------------------------ P2 购买意图 */

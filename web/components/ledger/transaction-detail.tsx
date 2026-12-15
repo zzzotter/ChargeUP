@@ -395,7 +395,7 @@ export function TransactionDetail({ id }: { id: string }) {
               <div className="flex items-center justify-between gap-2">
                 <span className="text-ink-4">方向</span>
                 <span>
-                  {tx.direction === "TRANSFER" ? "转账（不计支出）" : tx.direction === "INCOME" ? "收入" : "支出"}
+                  {tx.direction === "TRANSFER" ? "转账（不计收支）" : tx.direction === "INCOME" ? "收入" : "支出"}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2">

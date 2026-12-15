@@ -348,10 +348,11 @@ class StatsSummaryRead(ApiModel):
     month: str
     total_expense: int
     total_income: int
-    excluded_refund_count: int
+    # 总额法（BE-07）：计入总收入那部分退款的笔数，不再有「被剔除的退款」
+    refund_income_count: int
     excluded_transfer_count: int
     uncategorized_count: int
-    # 净结余 = 收入 - 支出（整数分）
+    # 净结余 = 总支出 − 总收入（整数分，可能为负表示净赚）
     net_balance: int
     # 前端 MonthSummary 字段
     uncategorized: int
@@ -424,16 +425,26 @@ class SettingsRead(ApiModel):
     hourly_rate: int | None
     persona: Persona
     modules: ModulesRead
+    # 账单起始日（BE-06）：1–28，1 等价自然月
+    billing_cycle_start_day: int
 
 
 class SettingsUpdateRequest(ApiModel):
     hourly_rate: int | None = Field(default=None, strict=True, ge=0, le=MAX_AMOUNT_CENTS)
     persona: Persona | None = None
     modules: ModulesUpdate | None = None
+    billing_cycle_start_day: int | None = Field(default=None, ge=1, le=28)
 
     @property
     def sets_hourly_rate(self) -> bool:
         return "hourly_rate" in self.model_fields_set or "hourlyRate" in self.model_fields_set
+
+    @property
+    def sets_billing_cycle_start_day(self) -> bool:
+        return (
+            "billing_cycle_start_day" in self.model_fields_set
+            or "billingCycleStartDay" in self.model_fields_set
+        )
 
 
 # --------------------------------------------------------------------- P1 物品档案
@@ -719,7 +730,7 @@ def stats_summary_to_read(data: StatsSummaryData) -> StatsSummaryRead:
         month=data.month,
         total_expense=data.total_expense_cents,
         total_income=data.total_income_cents,
-        excluded_refund_count=data.excluded_refund_count,
+        refund_income_count=data.refund_income_count,
         excluded_transfer_count=data.excluded_transfer_count,
         uncategorized_count=data.uncategorized_count,
         net_balance=data.net_balance_cents,

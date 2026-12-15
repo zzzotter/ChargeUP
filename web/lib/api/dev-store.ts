@@ -146,11 +146,34 @@ function toCategoryWithCount(record: CategoryRecord): CategoryWithCount {
 
 /* ------------------------------------------------------------------ 交易 */
 
+/**
+ * 交易属于哪个账期（BE-06）：账单起始日之外的日子归到上一个账期。
+ * 桩里的账单时间都是 +08:00，这里固定按该偏移换算，和 APP_TIMEZONE 一致。
+ */
+function periodOf(occurredAt: string, startDay: number): string {
+  const shifted = new Date(new Date(occurredAt).getTime() + 8 * 3_600_000);
+  let year = shifted.getUTCFullYear();
+  let month = shifted.getUTCMonth() + 1;
+  if (startDay > 1 && shifted.getUTCDate() < startDay) {
+    if (month === 1) {
+      year -= 1;
+      month = 12;
+    } else {
+      month -= 1;
+    }
+  }
+  return `${year}-${String(month).padStart(2, "0")}`;
+}
+
 function matches(tx: Transaction, filters: LedgerFilters) {
   const keyword = filters.keyword.trim().toLowerCase();
   const direction = filters.direction ?? "ALL";
   if (tx.deletedAt) return false;
-  if (filters.month && !tx.occurredAt.startsWith(filters.month)) return false;
+  if (
+    filters.month &&
+    periodOf(tx.occurredAt, USER_SETTINGS.billingCycleStartDay) !== filters.month
+  )
+    return false;
   if (filters.source !== "ALL" && tx.source !== filters.source) return false;
   if (direction !== "ALL" && tx.direction !== direction) return false;
   if (filters.categoryId === "NONE" && tx.categoryId !== null) return false;
@@ -183,14 +206,11 @@ export function queryTransactions(query: TxQuery): TxPage {
  * 趋势图、分类分布、本月概览都复用它，保证三处数字一致。
  */
 function monthExpense(month: string): number {
-  return DB.filter((tx) => !tx.deletedAt && tx.occurredAt.startsWith(month)).reduce((sum, tx) => {
-    if (tx.direction === "EXPENSE") return sum + tx.amount;
-    if (tx.direction === "INCOME" && tx.refundOfTransactionId) {
-      const original = DB.find((item) => item.id === tx.refundOfTransactionId && !item.deletedAt);
-      if (original) return sum - tx.amount;
-    }
-    return sum;
-  }, 0);
+  // 总额法（BE-07）：支出全额计入，退款不再从支出里扣
+  const startDay = USER_SETTINGS.billingCycleStartDay;
+  return DB.filter(
+    (tx) => !tx.deletedAt && periodOf(tx.occurredAt, startDay) === month,
+  ).reduce((sum, tx) => (tx.direction === "EXPENSE" ? sum + tx.amount : sum), 0);
 }
 
 function monthKeys(endMonth: string, count: number): string[] {
@@ -206,14 +226,15 @@ function monthKeys(endMonth: string, count: number): string[] {
 export function summarizeMonth(month: string): MonthSummary {
   // 事件是「读到时懒评估」的：后端就绪后应改为在写入路径触发
   if (month) evaluateBudget(month);
-  const rows = DB.filter((tx) => !tx.deletedAt && (!month || tx.occurredAt.startsWith(month)));
-  const summary = rows.reduce<Omit<MonthSummary, "totalExpense" | "excludedTransferCount" | "excludedRefundCount">>(
+  const startDay = USER_SETTINGS.billingCycleStartDay;
+  const rows = DB.filter(
+    (tx) => !tx.deletedAt && (!month || periodOf(tx.occurredAt, startDay) === month),
+  );
+  const summary = rows.reduce<Omit<MonthSummary, "totalExpense" | "excludedTransferCount" | "refundIncomeCount" | "netBalance">>(
     (acc, tx) => {
       if (tx.direction === "INCOME") {
-        const original = tx.refundOfTransactionId
-          ? DB.find((item) => item.id === tx.refundOfTransactionId && !item.deletedAt)
-          : undefined;
-        if (!original) acc.totalIncome += tx.amount;
+        // 总额法：收入全额计入，含真实退款
+        acc.totalIncome += tx.amount;
       }
       if (tx.categoryId === null && tx.direction !== "TRANSFER") acc.uncategorized += 1;
       if (tx.status === "duplicate") acc.duplicate += 1;
@@ -222,14 +243,17 @@ export function summarizeMonth(month: string): MonthSummary {
     { totalIncome: 0, uncategorized: 0, duplicate: 0 },
   );
 
+  const totalExpense = monthExpense(month);
   return {
     ...summary,
-    totalExpense: monthExpense(month),
+    totalExpense,
     excludedTransferCount: rows.filter((tx) => tx.direction === "TRANSFER").length,
-    excludedRefundCount: rows.filter((tx) => {
+    refundIncomeCount: rows.filter((tx) => {
       if (tx.direction !== "INCOME" || !tx.refundOfTransactionId) return false;
       return DB.some((item) => item.id === tx.refundOfTransactionId && !item.deletedAt);
     }).length,
+    // 净结余 = 总支出 − 总收入（§2.2：用户实际承担的花费）
+    netBalance: totalExpense - summary.totalIncome,
   };
 }
 
@@ -245,15 +269,11 @@ export function categoryBreakdown(month: string): CategorySlice[] {
 
   for (const tx of DB) {
     if (tx.deletedAt) continue;
-    if (month && !tx.occurredAt.startsWith(month)) continue;
+    if (month && periodOf(tx.occurredAt, USER_SETTINGS.billingCycleStartDay) !== month) continue;
 
+    // 总额法：只按支出聚合，退款计入收入、不再冲减分类金额
     if (tx.direction === "EXPENSE") {
       totals.set(tx.categoryId, (totals.get(tx.categoryId) ?? 0) + tx.amount);
-    } else if (tx.direction === "INCOME" && tx.refundOfTransactionId) {
-      const original = DB.find((item) => item.id === tx.refundOfTransactionId && !item.deletedAt);
-      if (original) {
-        totals.set(original.categoryId, (totals.get(original.categoryId) ?? 0) - tx.amount);
-      }
     }
   }
 
@@ -1072,6 +1092,7 @@ const USER_SETTINGS: UserSettings = {
   hourlyRate: null,
   persona: "RATIONAL",
   modules: { wardrobe: true, intents: true, feedback: true },
+  billingCycleStartDay: 1,
 };
 
 export function getSettings(): UserSettings {
@@ -1088,6 +1109,15 @@ export function saveSettings(patch: Partial<UserSettings>): UserSettings {
   if (patch.persona) USER_SETTINGS.persona = patch.persona;
   if (patch.modules) {
     USER_SETTINGS.modules = { ...USER_SETTINGS.modules, ...patch.modules };
+  }
+  if (patch.billingCycleStartDay !== undefined) {
+    const day = Number(patch.billingCycleStartDay);
+    if (!Number.isInteger(day) || day < 1 || day > 28) {
+      throw new StoreError(422, "VALIDATION_ERROR", "账单起始日需在 1–28 之间", [
+        { field: "billingCycleStartDay", reason: "取值需在 1–28 之间" },
+      ]);
+    }
+    USER_SETTINGS.billingCycleStartDay = day;
   }
   return getSettings();
 }

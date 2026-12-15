@@ -14,8 +14,13 @@ LOGGER = logging.getLogger(__name__)
 PeriodHook = Callable[[str], None]
 
 
-def notify_periods(hooks: Sequence[PeriodHook], moments: Iterable[datetime], tz: ZoneInfo) -> None:
-    periods = {period_of(moment, tz) for moment in moments}
+def notify_periods(
+    hooks: Sequence[PeriodHook],
+    moments: Iterable[datetime],
+    tz: ZoneInfo,
+    start_day: int = 1,
+) -> None:
+    periods = {period_of(moment, tz, start_day) for moment in moments}
     for period in sorted(periods):
         for hook in hooks:
             try:

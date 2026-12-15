@@ -232,6 +232,10 @@ class AppSettingsModel(Base):
     module_feedback: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=true()
     )
+    # 账单起始日（BE-06）：1–28，1 等价自然月
+    billing_cycle_start_day: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

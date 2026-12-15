@@ -12,7 +12,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 
 import { currentMonth } from "@/lib/clock";
-import { isPeriod, PERIOD_QUERY_KEY, pickInitialPeriod } from "@/lib/period";
+import { currentPeriod, isPeriod, PERIOD_QUERY_KEY, pickInitialPeriod } from "@/lib/period";
+import { loadSettings } from "@/lib/settings";
 
 /** 会话级存储：同一标签页内刷新保持，新开标签页仍从最新账期开始 */
 const STORAGE_KEY = "ledger-guard.period";
@@ -49,13 +50,30 @@ export function PeriodProvider({ children }: { children: React.ReactNode }) {
 
   // 挂载后按优先级采纳：URL 里分享的账期 > 本次会话上次选的账期 > 最新账期
   useEffect(() => {
+    let alive = true;
     const fromUrl = new URLSearchParams(window.location.search).get(PERIOD_QUERY_KEY);
-    const next = pickInitialPeriod({
-      fromUrl,
-      stored: readStored(),
-      latest: currentMonth(),
-    });
-    setMonthState((prev) => (prev === next ? prev : next));
+    const stored = readStored();
+
+    // 「最新账期」要按账单起始日算（BE-06）：起始日 15 时，12-10 仍属于 11 月账期
+    loadSettings()
+      .then((settings) => {
+        if (!alive) return;
+        const next = pickInitialPeriod({
+          fromUrl,
+          stored,
+          latest: currentPeriod(settings.billingCycleStartDay),
+        });
+        setMonthState((prev) => (prev === next ? prev : next));
+      })
+      .catch(() => {
+        if (!alive) return;
+        const next = pickInitialPeriod({ fromUrl, stored, latest: currentMonth() });
+        setMonthState((prev) => (prev === next ? prev : next));
+      });
+
+    return () => {
+      alive = false;
+    };
   }, []);
 
   const setMonth = useCallback((next: string) => {

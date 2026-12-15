@@ -132,13 +132,13 @@ P2 状态机/一次性延期/相似度/无密钥降级。
 | POST | `/imports/screenshot-candidates` | 截图候选批量入账（source=SCREENSHOT，自动生成 `SCR-*` 单号） |
 | GET | `/imports` | 导入历史分页 |
 | GET | `/imports/{id}/report` | 导入报告详情 |
-| GET | `/stats/summary?month=` | 仪表盘概要：净支出/收入/剔除退款数/剔除转账数/未分类数 |
+| GET | `/stats/summary?month=` | 仪表盘概要（总额法，BE-07）：总支出/总收入/净结余/转账笔数/退款计入收入笔数/未分类数 |
 | GET | `/stats/monthly?months=6` | 月度支出趋势（升序） |
 | GET | `/stats/categories?month=` | 分类分布：`categoryId/name/amount/ratio` |
 | GET/PUT | `/budget` | 读取/保存预算；`amount` 整数分，`warnThreshold < alertThreshold`（0~1 小数） |
 | GET | `/alerts` | 预警事件分页：`level/period/read/page/pageSize` |
 | PATCH | `/alerts/{id}` | 标记已读 |
-| GET/PATCH | `/settings` | 时薪（整数分或 null）/ 人设 / 模块开关 |
+| GET/PATCH | `/settings` | 时薪（整数分或 null）/ 人设 / 模块开关 / 账单起始日 `billingCycleStartDay`（1–28，BE-06） |
 | GET/POST | `/wardrobe-items` | P1 列表（`q/categoryId/sort/page/pageSize`）/ 新增；`sort=purchasedAt|dailyCost|category` |
 | POST | `/wardrobe-items/image` | 图片上传（§5.2）：`multipart` 字段 `file`，jpg/png/webp ≤5MB → `{imageUrl, imageHash}`；`/uploads/**` 同源静态访问 |
 | GET/PATCH/DELETE | `/wardrobe-items/{id}` | 详情（`dailyCost/daysSince/wornTimeline`）/ 编辑 / 软删除 |

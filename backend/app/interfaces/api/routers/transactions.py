@@ -176,7 +176,7 @@ def list_transactions(
 ) -> Page[TransactionRead]:
     start = end = None
     if month:
-        start, end = month_bounds(month, container.tz)
+        start, end = month_bounds(month, container.tz, container.period_start_day())
 
     # 前端筛选直接映射 URL 参数，空值用 ALL 表示不限
     source_value: Source | None = None

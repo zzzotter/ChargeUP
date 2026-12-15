@@ -164,6 +164,7 @@ def _to_user_settings(model: AppSettingsModel) -> UserSettings:
         module_wardrobe=model.module_wardrobe,
         module_intents=model.module_intents,
         module_feedback=model.module_feedback,
+        billing_cycle_start_day=model.billing_cycle_start_day,
         updated_at=as_utc(model.updated_at) if model.updated_at else None,
     )
 
@@ -795,6 +796,7 @@ class SqlAlchemySettingsRepository:
         model.module_wardrobe = settings.module_wardrobe
         model.module_intents = settings.module_intents
         model.module_feedback = settings.module_feedback
+        model.billing_cycle_start_day = settings.billing_cycle_start_day
         model.updated_at = settings.updated_at or now_utc()
         self._session.flush()
         return _to_user_settings(model)

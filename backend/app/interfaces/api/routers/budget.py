@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query
 
-from app.application.periods import period_of
 from app.domain.entities import Budget
 from app.domain.errors import NotFoundError
 from app.interfaces.api.deps import Container, get_container
@@ -23,7 +22,7 @@ def get_budget(
     container: Container = Depends(get_container),
 ) -> BudgetRead:
     explicit = month is not None
-    period = month or period_of(container.clock.now(), container.tz)
+    period = month or container.current_period()
     try:
         budget = container.budgets.get(period)
     except NotFoundError:
@@ -43,7 +42,7 @@ def upsert_budget(
     payload: BudgetUpsertRequest,
     container: Container = Depends(get_container),
 ) -> BudgetRead:
-    period = payload.month or period_of(container.clock.now(), container.tz)
+    period = payload.month or container.current_period()
     saved = container.budgets.upsert(
         period=period,
         amount_cents=payload.amount,

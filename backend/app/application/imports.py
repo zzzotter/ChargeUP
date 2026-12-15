@@ -40,12 +40,15 @@ class ImportService:
         tz: ZoneInfo,
         on_change: Sequence[PeriodHook] = (),
         transactions: TransactionService | None = None,
+        start_day: Callable[[], int] = lambda: 1,
     ) -> None:
         self._uow_factory = uow_factory
         self._clock = clock
         self._tz = tz
         self._on_change = tuple(on_change)
         self._transactions = transactions
+        # 账单起始日（BE-06）：导入后要按同一口径判断交易属于哪个账期
+        self._start_day = start_day
 
     def import_bill(
         self,
@@ -137,7 +140,12 @@ class ImportService:
                 duplicates,
                 parsed.rejected_total,
             )
-            notify_periods(self._on_change, [txn.occurred_at for txn in candidates], self._tz)
+            notify_periods(
+            self._on_change,
+            [txn.occurred_at for txn in candidates],
+            self._tz,
+            self._start_day(),
+        )
 
         return ImportReportData(
             import_id=record_id or 0,

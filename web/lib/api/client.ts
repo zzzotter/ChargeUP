@@ -491,6 +491,8 @@ export function updateSettings(patch: {
   hourlyRate?: number | null;
   persona?: Persona;
   modules?: Partial<Modules>;
+  /** 账单起始日 1–28（BE-06） */
+  billingCycleStartDay?: number;
 }): Promise<UserSettings> {
   return request<UserSettings>("/settings", {
     method: "PATCH",

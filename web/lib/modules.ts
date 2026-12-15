@@ -4,30 +4,21 @@
  * P1 / P2 模块开关（§9.2 Q9）：`GET /settings` 返回 modules{wardrobe,intents,feedback}，
  * 前端据此隐藏入口；关闭后直接访问路由只渲染兜底提示。
  *
+ * 与账期口径共用 `lib/settings.ts` 的缓存，避免同一份设置请求两次。
  * 失败时「按开启处理」（fail-open）：设置接口偶发失败不应该让整个衣橱入口消失。
  */
 import { useEffect, useState } from "react";
 
-import { getSettings } from "@/lib/api/client";
 import type { ModuleKey, Modules } from "@/lib/api/types";
-
-let cache: Promise<Modules> | null = null;
+import { invalidateSettings, loadSettings } from "@/lib/settings";
 
 export function loadModules(): Promise<Modules> {
-  if (!cache) {
-    cache = getSettings()
-      .then((settings) => settings.modules)
-      .catch((error) => {
-        cache = null;
-        throw error;
-      });
-  }
-  return cache;
+  return loadSettings().then((settings) => settings.modules);
 }
 
 /** 设置页保存开关后调用，让导航与路由立刻生效 */
 export function invalidateModules() {
-  cache = null;
+  invalidateSettings();
 }
 
 /** null 表示还没读到（渲染时按开启处理） */

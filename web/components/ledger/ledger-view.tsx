@@ -9,8 +9,9 @@ import { ButtonLink, Card, CardHeader, Divider, PageHeader } from "@/components/
 import { ApiError, getMonthSummary, listTransactions } from "@/lib/api/client";
 import type { LedgerFilters, MonthSummary, TxDirection, TxPage, TxSource } from "@/lib/api/types";
 import { formatCents } from "@/lib/format";
-import { isPeriod } from "@/lib/period";
+import { isPeriod, periodRangeLabel } from "@/lib/period";
 import { usePeriod } from "@/lib/period-context";
+import { useBillingStartDay } from "@/lib/settings";
 
 const PAGE_SIZE = 10;
 const ALL_MONTHS = "all";
@@ -24,6 +25,8 @@ export function LedgerView() {
   const searchParams = useSearchParams();
   // 账期共用全局状态（FE-05）：URL 上的 ?month= 优先（分享/刷新），否则用全局账期
   const { month: periodMonth, setMonth: setPeriodMonth } = usePeriod();
+  // 账单起始日（BE-06）：账期 subtitle 展示具体日期范围
+  const startDay = useBillingStartDay();
 
   const monthParam = searchParams.get("month");
   const sourceParam = searchParams.get("source") as (TxSource | "ALL") | null;
@@ -128,7 +131,7 @@ export function LedgerView() {
         title="账本"
         subtitle={
           status === "ready" && data
-            ? `${month || "全部月份"} · ${data.total} 条`
+            ? `${month ? periodRangeLabel(month, startDay) : "全部月份"} · ${data.total} 条`
             : status === "error"
               ? "加载失败"
               : "加载中…"
@@ -146,20 +149,28 @@ export function LedgerView() {
           errorDetail={errorText}
           excluded={
             summary
-              ? { transfers: summary.excludedTransferCount, refunds: summary.excludedRefundCount }
+              ? { transfers: summary.excludedTransferCount, refunds: summary.refundIncomeCount }
               : undefined
           }
           onRetry={() => setReloadKey((key) => key + 1)}
           onPageChange={(next) => applyUrl({ page: next > 1 ? String(next) : null }, false)}
           onClearFilters={() => router.replace("/ledger", { scroll: false })}
         />
-        <MonthSummary summary={summary} month={month} />
+        <MonthSummary summary={summary} month={month} startDay={startDay} />
       </div>
     </div>
   );
 }
 
-function MonthSummary({ summary, month }: { summary: MonthSummary | null; month: string }) {
+function MonthSummary({
+  summary,
+  month,
+  startDay,
+}: {
+  summary: MonthSummary | null;
+  month: string;
+  startDay: number;
+}) {
   const rows = [
     { label: "支出", value: summary ? formatCents(summary.totalExpense) : "—", tone: "" },
     {
@@ -167,11 +178,16 @@ function MonthSummary({ summary, month }: { summary: MonthSummary | null; month:
       value: summary ? formatCents(summary.totalIncome) : "—",
       tone: "text-mint-ink",
     },
+    {
+      label: "净结余",
+      value: summary ? formatCents(summary.netBalance) : "—",
+      tone: summary && summary.netBalance < 0 ? "text-mint-ink" : "",
+    },
   ];
 
   return (
     <Card className="lg:sticky lg:top-4">
-      <CardHeader title="本月概览" hint={month || "全部"} />
+      <CardHeader title="账期概览" hint={month ? periodRangeLabel(month, startDay) : "全部月份"} />
       <div className="flex flex-col gap-2 px-4 pb-3.5 text-[10px]">
         {rows.map((row) => (
           <div key={row.label} className="flex items-center justify-between">
@@ -188,8 +204,16 @@ function MonthSummary({ summary, month }: { summary: MonthSummary | null; month:
           <span className="text-ink-3">疑似重复</span>
           <span className="nums font-semibold">{summary ? `${summary.duplicate} 笔` : "—"}</span>
         </div>
+        <div className="flex items-center justify-between">
+          <span className="text-ink-3">退款计入收入</span>
+          <span className="nums font-semibold">{summary ? `${summary.refundIncomeCount} 笔` : "—"}</span>
+        </div>
+        <div className="flex items-center justify-between">
+          <span className="text-ink-3">转账不计收支</span>
+          <span className="nums font-semibold">{summary ? `${summary.excludedTransferCount} 笔` : "—"}</span>
+        </div>
         <p className="mt-1 text-[9px] leading-relaxed text-ink-4">
-          转账不计收支，退款会冲减支出
+          总额法：支出与收入全额列报，退款计入收入
         </p>
       </div>
     </Card>

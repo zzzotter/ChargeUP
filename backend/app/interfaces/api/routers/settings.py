@@ -17,6 +17,7 @@ def _to_read(settings: UserSettings) -> SettingsRead:
         hourly_rate=settings.hourly_rate_cents,
         persona=settings.persona,
         modules=ModulesRead(**settings.modules()),
+        billing_cycle_start_day=settings.billing_cycle_start_day,
     )
 
 
@@ -40,5 +41,8 @@ def update_settings(
         hourly_rate_cents=payload.hourly_rate if payload.sets_hourly_rate else UNSET,
         persona=payload.persona,
         modules=modules,
+        billing_cycle_start_day=(
+            payload.billing_cycle_start_day if payload.sets_billing_cycle_start_day else None
+        ),
     )
     return _to_read(saved)

@@ -21,6 +21,8 @@ import { ApiError, getBudget, getMonthSummary, listAlerts, markAlertRead, saveBu
 import type { AlertEvent, Budget, MonthSummary } from "@/lib/api/types";
 import { currentMonth, todayISO } from "@/lib/clock";
 import { formatCents, parseYuanToCents } from "@/lib/format";
+import { periodRangeLabel } from "@/lib/period";
+import { useBillingStartDay } from "@/lib/settings";
 
 type Status = "loading" | "ready" | "error";
 type Notice = { tone: "ok" | "err"; text: string } | null;
@@ -35,6 +37,8 @@ function daysLeftInMonth(month: string, today: string): number {
 export function BudgetView() {
   // 账期以服务端返回的 budget.month 为准，这里只是首屏占位（F-07/F-08）
   const [month, setMonth] = useState(() => currentMonth());
+  // 账单起始日（BE-06）：subtitle 展示这个账期具体覆盖哪几天
+  const startDay = useBillingStartDay();
   const [status, setStatus] = useState<Status>("loading");
   const [error, setError] = useState<string | null>(null);
   const [budget, setBudget] = useState<Budget | null>(null);
@@ -169,7 +173,7 @@ export function BudgetView() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="预算与预警"
-        subtitle={`${month} · 花到预警线提醒一次，花到告警线再提醒一次`}
+        subtitle={`${periodRangeLabel(month, startDay)} · 花到预警线提醒一次，花到告警线再提醒一次`}
         action={
           <Link
             href="/"
@@ -433,7 +437,7 @@ export function BudgetView() {
                   <BellRing size={11} className="mt-0.5 shrink-0" />
                   同一条线每月只提醒一次，换月重新计算。
                 </li>
-                <li>· 与仪表盘一致：转账不算支出，已关联的退款会冲减支出。</li>
+                <li>· 与仪表盘一致：转账不算支出；退款计入收入，净结余才反映实际花费。</li>
                 <li>· 预算按月生效；改完提醒线，下一条记录就会按新线判断。</li>
               </ul>
             </Card>

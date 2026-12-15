@@ -30,8 +30,13 @@ def resolve_timezone(name: str, logger: logging.Logger | None = None) -> tzinfo:
         return UTC
 
 
-def period_of(moment: datetime, tz: ZoneInfo) -> str:
+def period_of(moment: datetime, tz: ZoneInfo, start_day: int = 1) -> str:
+    """交易所属账期：起始日为 1 时就是自然月，否则按「当天 >= 起始日」归到本月。"""
     local = as_utc(moment).astimezone(tz)
+    if start_day >= 2 and local.day < start_day:
+        # 还没到本月的起始日 → 属于上一个账期
+        year, month = (local.year, local.month - 1) if local.month > 1 else (local.year - 1, 12)
+        return f"{year:04d}-{month:02d}"
     return f"{local.year:04d}-{local.month:02d}"
 
 
@@ -52,8 +57,8 @@ def local_day_bounds(day: date, tz: ZoneInfo) -> tuple[datetime, datetime]:
     return start, end
 
 
-def month_bounds(period: str, tz: ZoneInfo) -> tuple[datetime, datetime]:
-    return period_bounds(period, tz)
+def month_bounds(period: str, tz: ZoneInfo, start_day: int = 1) -> tuple[datetime, datetime]:
+    return period_bounds(period, tz, start_day)
 
 
 def local_date(moment: datetime, tz: ZoneInfo) -> date:
