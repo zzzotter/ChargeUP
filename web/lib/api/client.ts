@@ -345,6 +345,51 @@ export function batchClassify(input: BatchClassifyInput): Promise<BatchClassifyR
   });
 }
 
+/** 撤销归类的入参：`categoryId` 为原状态，null 表示原本就在收件箱 */
+export type UndoClassifyEntry = { id: string; categoryId: string | null };
+
+/**
+ * 撤销归类（FE-01）：按记录的原状态回退。
+ * - 原状态为未分类 → PATCH `categoryId=null`（后端显式 null 等价清空分类，记录回到收件箱）；
+ * - 原状态有分类 → 复用 batchClassify 归回原分类。
+ * 单条失败不影响其他条，返回实际回退数与失败数（按记录计）。
+ */
+export async function undoClassify(
+  entries: UndoClassifyEntry[],
+): Promise<{ reverted: number; failed: number }> {
+  const clears: string[] = [];
+  const groups = new Map<string, string[]>();
+  for (const entry of entries) {
+    if (!entry.categoryId) {
+      clears.push(entry.id);
+      continue;
+    }
+    const bucket = groups.get(entry.categoryId) ?? [];
+    bucket.push(entry.id);
+    groups.set(entry.categoryId, bucket);
+  }
+
+  const jobs: Array<{ count: number; run: () => Promise<number> }> = [
+    ...clears.map((id) => ({
+      count: 1,
+      run: () => updateTransaction(id, { categoryId: null }).then(() => 1),
+    })),
+    ...[...groups.entries()].map(([categoryId, ids]) => ({
+      count: ids.length,
+      run: () => batchClassify({ ids, categoryId }).then((result) => result.updated),
+    })),
+  ];
+
+  const settled = await Promise.allSettled(jobs.map((job) => job.run()));
+  let reverted = 0;
+  let failed = 0;
+  settled.forEach((result, index) => {
+    if (result.status === "fulfilled") reverted += result.value;
+    else failed += jobs[index].count;
+  });
+  return { reverted, failed };
+}
+
 /* ------------------------------------------------------------ P1 物品档案 */
 
 /**

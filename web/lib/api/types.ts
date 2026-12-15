@@ -178,6 +178,10 @@ export type BatchClassifyInput = {
 export type BatchClassifyResult = {
   updated: number;
   rule: CategoryRule | null;
+  /** 后端逐条失败原因（如「分类类型与收支方向不一致」）；开发桩不返回该字段 */
+  failed?: Array<{ id: string; reason: string }>;
+  /** 本次是否新建了关键词规则；开发桩不返回该字段 */
+  ruleCreated?: boolean;
 };
 
 /** 规范化后的单字段错误（两端统一） */

@@ -1,7 +1,7 @@
 "use client";
 
-import { Check, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { Check, RefreshCw, Undo2, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useInboxCount } from "@/components/inbox-count";
 import {
@@ -17,20 +17,43 @@ import {
   Skeleton,
   cx,
 } from "@/components/ui";
-import { ApiError, batchClassify, listCategories, listInbox } from "@/lib/api/client";
+import {
+  ApiError,
+  batchClassify,
+  listCategories,
+  listInbox,
+  undoClassify,
+} from "@/lib/api/client";
 import type { CategoryWithCount, Transaction } from "@/lib/api/types";
 import { SOURCE_LABEL } from "@/lib/dict";
 import { formatCents, formatTxTime } from "@/lib/format";
+import {
+  guessKeyword,
+  isPageFullySelected,
+  pageSelection,
+  sumSelectedAmount,
+  togglePageSelection,
+  toggleSelection,
+} from "@/lib/inbox";
 
 type Status = "loading" | "ready" | "error";
-type Notice = { tone: "ok" | "err"; text: string } | null;
+type NoticeTone = "ok" | "warn" | "err";
+type Notice = { tone: NoticeTone; text: string } | null;
 
-/** 从商户名里猜一个关键词，减少输入（如「未识别商户 8821」→ 8821） */
-function guessKeyword(merchant: string) {
-  const digits = merchant.match(/\d{3,}/);
-  if (digits) return digits[0];
-  return merchant.replace(/[（）()·\s]/g, "").slice(0, 12);
-}
+/** 最近一次归类的「id 集合 + 原状态」，供「撤销上一步」回退（FE-01） */
+type LastClassify = {
+  entries: Array<{ id: string; categoryId: string | null }>;
+  categoryName: string;
+  keyword: string | null;
+};
+
+const PAGE_SIZE = 20;
+
+const NOTICE_TONE: Record<NoticeTone, string> = {
+  ok: "border-mint-100 bg-mint-50 text-mint-ink",
+  warn: "border-warn-100 bg-warn-50 text-warn-ink",
+  err: "border-alert-100 bg-alert-50 text-alert-ink",
+};
 
 export function InboxView() {
   const { refresh: refreshBadge } = useInboxCount();
@@ -38,33 +61,36 @@ export function InboxView() {
   const [error, setError] = useState<string | null>(null);
   const [items, setItems] = useState<Transaction[]>([]);
   const [total, setTotal] = useState(0);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const PAGE_SIZE = 20;
+  const [page, setPage] = useState(1);
   const [categories, setCategories] = useState<CategoryWithCount[]>([]);
 
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // 勾选模型：单条与批量都先勾选、再确认归类
+  const [checked, setChecked] = useState<string[]>([]);
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [withRule, setWithRule] = useState(false);
   const [keyword, setKeyword] = useState("");
-  const [checked, setChecked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [undoBusy, setUndoBusy] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
+  const [lastClassify, setLastClassify] = useState<LastClassify | null>(null);
 
-  const load = useCallback(async (silent = false) => {
+  const load = useCallback(async (targetPage: number, silent = false) => {
     if (!silent) setStatus("loading");
     try {
       const [inbox, cats] = await Promise.all([
-        listInbox(1, PAGE_SIZE),
+        listInbox(targetPage, PAGE_SIZE),
         listCategories(),
       ]);
+      // 分页边界：归类后末页可能被清空，回退一页重新加载
+      if (inbox.items.length === 0 && inbox.total > 0 && targetPage > 1) {
+        setTotal(inbox.total);
+        setPage(targetPage - 1);
+        return;
+      }
       setItems(inbox.items);
       setTotal(inbox.total);
-      setCurrentPage(1);
+      setPage(targetPage);
       setCategories(cats);
-      setSelectedId((prev) =>
-        prev && inbox.items.some((item) => item.id === prev) ? prev : (inbox.items[0]?.id ?? null),
-      );
       setChecked([]);
       setStatus("ready");
       setError(null);
@@ -74,73 +100,132 @@ export function InboxView() {
     }
   }, []);
 
-  const loadMore = useCallback(async () => {
-    if (loadingMore) return;
-    setLoadingMore(true);
-    try {
-      const nextPage = currentPage + 1;
-      const inbox = await listInbox(nextPage, PAGE_SIZE);
-      setItems((prev) => [...prev, ...inbox.items]);
-      setCurrentPage(nextPage);
-    } catch {
-      // 静默失败，保留已加载数据
-    } finally {
-      setLoadingMore(false);
+  useEffect(() => {
+    void load(page);
+  }, [load, page]);
+
+  const pageIds = useMemo(() => items.map((item) => item.id), [items]);
+  // 只按当前页计算选中：翻页后残留的旧 id 不计入数量，也不会被误归类
+  const checkedOnPage = useMemo(() => pageSelection(checked, pageIds), [checked, pageIds]);
+  const checkedItems = useMemo(
+    () => items.filter((item) => checkedOnPage.includes(item.id)),
+    [items, checkedOnPage],
+  );
+  const allChecked = isPageFullySelected(checked, pageIds);
+  const partiallyChecked = checkedOnPage.length > 0 && !allChecked;
+  const singleChecked = checkedItems.length === 1 ? checkedItems[0] : null;
+  const singleId = singleChecked?.id ?? null;
+  const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const selectedAmount = sumSelectedAmount(items, checkedOnPage);
+
+  /** 勾选记录的方向集合：一致时只给同类分类，避免逐条被判「方向不一致」 */
+  const directions = useMemo(
+    () => new Set(checkedItems.map((item) => item.direction)),
+    [checkedItems],
+  );
+  const availableCategories = useMemo(() => {
+    if (directions.size === 1) {
+      const [only] = [...directions];
+      return categories.filter((category) => category.type === only);
     }
-  }, [currentPage, loadingMore]);
+    return categories;
+  }, [categories, directions]);
 
+  // 换页或换勾选后，已选分类若不在可选范围就清空，避免提交非法组合
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (categoryId && !availableCategories.some((category) => category.id === categoryId)) {
+      setCategoryId(null);
+    }
+  }, [availableCategories, categoryId]);
 
-  const selected: Transaction | null =
-    items.find((item) => item.id === selectedId) ?? null;
-
-  // 换选中项时重置右侧面板（成功提示保留，直到用户主动切换）
+  // 只有单条勾选时才谈得上「该商户的规则」：预填关键词并重置开关
   useEffect(() => {
-    if (!selected) return;
-    setCategoryId(null);
     setWithRule(false);
-    setKeyword(guessKeyword(selected.merchant));
-  }, [selected]);
+    setKeyword(singleChecked ? guessKeyword(singleChecked.merchant) : "");
+    // 依赖只取 id：勾选集合变化时才重置表单
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [singleId]);
 
-  function toggleChecked(id: string) {
-    setChecked((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+  function handlePageChange(next: number) {
+    const target = Math.min(Math.max(1, next), lastPage);
+    if (target === page) return;
+    setNotice(null);
+    setPage(target);
   }
 
-  async function classify(ids: string[], withRuleFlag: boolean) {
-    if (!categoryId || ids.length === 0) return;
+  async function classify() {
+    if (!categoryId || checkedOnPage.length === 0 || busy) return;
+    const ids = checkedOnPage;
+    const entries = checkedItems.map((item) => ({ id: item.id, categoryId: item.categoryId }));
+    const useRule = Boolean(singleChecked && withRule && keyword.trim());
+    const label = categories.find((category) => category.id === categoryId)?.name ?? "所选分类";
     setBusy(true);
     setNotice(null);
     try {
       const result = await batchClassify({
         ids,
         categoryId,
-        createRule:
-          withRuleFlag && keyword.trim() ? { keyword: keyword.trim() } : undefined,
+        createRule: useRule ? { keyword: keyword.trim() } : undefined,
       });
-      const categoryLabel = categories.find((item) => item.id === categoryId)?.name ?? "分类";
+      const skipped = Math.max(0, ids.length - result.updated);
+      const firstReason = result.failed?.[0]?.reason;
+      const extras: string[] = [];
+      if (result.rule) extras.push(`已建立规则「${result.rule.keyword}」`);
+      if (skipped > 0) extras.push(`跳过 ${skipped} 笔（${firstReason ?? "记录已变更"}）`);
       setNotice({
-        tone: "ok",
-        text: `已归入「${categoryLabel}」共 ${result.updated} 笔${
-          result.rule ? `，并建立规则：${result.rule.keyword} → ${categoryLabel}` : ""
-        }`,
+        tone: skipped > 0 ? "warn" : "ok",
+        text: `已归入「${label}」共 ${result.updated} 笔${extras.length > 0 ? `，${extras.join("，")}` : ""}`,
       });
+      setLastClassify({ entries, categoryName: label, keyword: useRule ? keyword.trim() : null });
       refreshBadge();
-      await load(true);
+      await load(page, true);
     } catch (err) {
-      setNotice({ tone: "err", text: err instanceof ApiError ? err.message : "归类失败" });
+      const duplicated = err instanceof ApiError && err.status === 409;
+      setNotice({
+        tone: "err",
+        text: duplicated
+          ? `关键词「${keyword.trim()}」已有规则，本次未归类；取消勾选「同时建立关键词规则」后重试即可。`
+          : err instanceof ApiError
+            ? err.message
+            : "归类失败，请重试",
+      });
     } finally {
       setBusy(false);
     }
   }
 
+  async function undo() {
+    if (!lastClassify || undoBusy) return;
+    setUndoBusy(true);
+    setNotice(null);
+    try {
+      const result = await undoClassify(lastClassify.entries);
+      const keptRule = lastClassify.keyword
+        ? "（关键词规则已保留，可在分类页删除）"
+        : "";
+      if (result.failed > 0) {
+        setNotice({
+          tone: "warn",
+          text: `已撤销 ${result.reverted} 笔，另有 ${result.failed} 笔未恢复（记录可能已被改动），可重试${keptRule}`,
+        });
+      } else {
+        setNotice({
+          tone: "ok",
+          text: `已撤销上一步：${result.reverted} 笔从「${lastClassify.categoryName}」回到待分类${keptRule}`,
+        });
+        setLastClassify(null);
+      }
+      refreshBadge();
+      await load(page, true);
+    } catch {
+      setNotice({ tone: "err", text: "撤销失败，请刷新后重试" });
+    } finally {
+      setUndoBusy(false);
+    }
+  }
+
   const subtitleText =
-    total > 0
-      ? items.length < total
-        ? `${total} 笔待归类（已加载 ${items.length} 笔）`
-        : `${total} 笔待归类 · 归类后立即进入账本统计`
-      : "全部处理完了";
+    total > 0 ? `${total} 笔待归类 · 勾选后确认归类，支持撤销上一步` : "全部处理完了";
 
   return (
     <div className="flex flex-col gap-4">
@@ -151,7 +236,7 @@ export function InboxView() {
           <Button
             variant="ghost"
             onClick={() => {
-              void load();
+              void load(page);
               refreshBadge();
             }}
           >
@@ -161,24 +246,92 @@ export function InboxView() {
         }
       />
 
+      {notice ? (
+        <div
+          className={cx(
+            "flex flex-wrap items-center justify-between gap-2 rounded-sm border px-3 py-2 text-[10px] leading-relaxed",
+            NOTICE_TONE[notice.tone],
+          )}
+        >
+          <span>{notice.text}</span>
+          <span className="flex items-center gap-1.5">
+            {lastClassify && notice.tone !== "err" ? (
+              <Button
+                variant="tiny"
+                onClick={() => void undo()}
+                className={cx(undoBusy && "pointer-events-none opacity-60")}
+              >
+                <Undo2 size={10} />
+                {undoBusy
+                  ? "撤销中…"
+                  : `撤销上一步（${lastClassify.entries.length} 笔）`}
+              </Button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              aria-label="关闭提示"
+              className="text-ink-4 hover:text-ink-2"
+            >
+              <X size={11} />
+            </button>
+          </span>
+        </div>
+      ) : null}
+
       <div className="grid items-start gap-3 lg:grid-cols-[1fr_320px]">
         <Card>
           <CardHeader
             title="待分类"
             hint={
               status === "ready"
-                ? items.length < total
-                  ? `${total} 笔（已加载 ${items.length}）`
+                ? checkedOnPage.length > 0
+                  ? `已选 ${checkedOnPage.length} / 本页 ${items.length} 笔`
                   : `${total} 笔`
                 : undefined
             }
-            action={<Chip>按日期倒序</Chip>}
+            action={
+              <>
+                <Chip>按日期倒序</Chip>
+                {status === "ready" && items.length > 0 ? (
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={allChecked}
+                    aria-label="全选本页"
+                    onClick={() => setChecked((prev) => togglePageSelection(prev, pageIds))}
+                    className="flex items-center gap-1.5 rounded-pill px-1 py-0.5 text-[9.5px] text-ink-2 hover:text-ink"
+                  >
+                    <span
+                      className={cx(
+                        "flex h-3.5 w-3.5 items-center justify-center rounded-[4px] border",
+                        allChecked
+                          ? "border-coral bg-coral text-ink-on-coral"
+                          : partiallyChecked
+                            ? "border-coral bg-coral-50 text-coral-ink"
+                            : "border-line bg-surface",
+                      )}
+                    >
+                      {allChecked ? (
+                        <Check size={9} />
+                      ) : partiallyChecked ? (
+                        <span className="h-1.5 w-1.5 rounded-[1px] bg-coral" />
+                      ) : null}
+                    </span>
+                    {allChecked ? "取消全选" : "全选本页"}
+                  </button>
+                ) : null}
+              </>
+            }
           />
 
           {status === "loading" ? (
             <ul aria-hidden>
               {[0, 1, 2, 3].map((index) => (
-                <li key={index} className="flex items-center gap-2.5 border-b border-line-soft px-3 py-3">
+                <li
+                  key={index}
+                  className="flex items-center gap-2.5 border-b border-line-soft px-3 py-3"
+                >
                   <Skeleton className="h-3.5 w-3.5" />
                   <div className="flex-1">
                     <Skeleton className="h-3 w-2/5" />
@@ -194,7 +347,7 @@ export function InboxView() {
             <ErrorState
               title="收件箱加载失败"
               description={error}
-              onRetry={() => void load()}
+              onRetry={() => void load(page)}
               compact
             />
           ) : null}
@@ -210,33 +363,31 @@ export function InboxView() {
           {status === "ready" && total > 0 ? (
             <ul>
               {items.map((item) => {
-                const active = item.id === selectedId;
-                const isChecked = checked.includes(item.id);
+                const isChecked = checkedOnPage.includes(item.id);
                 const income = item.direction === "INCOME";
                 return (
                   <li
                     key={item.id}
-                    onClick={() => {
-                      setSelectedId(item.id);
-                      setNotice(null);
-                    }}
+                    onClick={() => setChecked((prev) => toggleSelection(prev, item.id))}
                     className={cx(
                       "flex cursor-pointer items-center gap-2.5 border-b border-line-soft px-3 py-2.5 last:border-b-0",
-                      active ? "bg-sunken" : "hover:bg-canvas",
+                      isChecked ? "bg-sunken" : "hover:bg-canvas",
                     )}
                   >
                     <button
                       type="button"
                       role="checkbox"
                       aria-checked={isChecked}
-                      aria-label={`选择 ${item.merchant}`}
+                      aria-label={`勾选 ${item.merchant}`}
                       onClick={(event) => {
                         event.stopPropagation();
-                        toggleChecked(item.id);
+                        setChecked((prev) => toggleSelection(prev, item.id));
                       }}
                       className={cx(
                         "flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[4px] border",
-                        isChecked ? "border-coral bg-coral text-ink-on-coral" : "border-line bg-surface",
+                        isChecked
+                          ? "border-coral bg-coral text-ink-on-coral"
+                          : "border-line bg-surface",
                       )}
                     >
                       {isChecked ? <Check size={9} /> : null}
@@ -272,12 +423,41 @@ export function InboxView() {
             </ul>
           ) : null}
 
-          {status === "ready" && items.length < total ? (
-            <div className="border-t border-line-soft px-3 py-2.5">
-              <Button variant="ghost" onClick={() => void loadMore()} className={cx(loadingMore && "pointer-events-none opacity-60")}>
-                {loadingMore ? "加载中…" : `加载更多（已加载 ${items.length} / ${total}）`}
-              </Button>
+          {status === "ready" && checkedOnPage.length > 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft bg-sunken px-3 py-2 text-[9.5px] text-ink-2">
+              <span className="nums">
+                已勾选 {checkedOnPage.length} 笔 · 合计 {formatCents(selectedAmount)}
+              </span>
+              <button
+                type="button"
+                onClick={() => setChecked([])}
+                className="text-ink-3 underline decoration-dotted underline-offset-2 hover:text-ink-2"
+              >
+                清空选择
+              </button>
             </div>
+          ) : null}
+
+          {status === "ready" && total > 0 ? (
+            <footer className="flex items-center justify-between gap-2 border-t border-line-soft px-3 py-2 text-[9.5px] text-ink-4">
+              <span>{`第 ${page} / ${lastPage} 页 · 每页 ${PAGE_SIZE} 笔`}</span>
+              <span className="flex items-center gap-1.5">
+                <Button
+                  variant="tiny"
+                  onClick={() => handlePageChange(page - 1)}
+                  className={page > 1 ? "" : "pointer-events-none opacity-40"}
+                >
+                  上一页
+                </Button>
+                <Button
+                  variant="tiny"
+                  onClick={() => handlePageChange(page + 1)}
+                  className={page < lastPage ? "" : "pointer-events-none opacity-40"}
+                >
+                  下一页
+                </Button>
+              </span>
+            </footer>
           ) : null}
         </Card>
 
@@ -285,24 +465,72 @@ export function InboxView() {
           <Card>
             <CardHeader
               title="归类操作"
-              hint={selected ? `${SOURCE_LABEL[selected.source]} · ${formatTxTime(selected.occurredAt)}` : undefined}
+              hint={
+                checkedOnPage.length > 0 ? `已勾选 ${checkedOnPage.length} 笔` : undefined
+              }
             />
             <div className="flex flex-col gap-2 px-4 pb-4">
-              {selected ? (
+              {checkedOnPage.length === 0 ? (
                 <>
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="truncate text-[11px] font-semibold">{selected.merchant}</p>
-                    <span className="nums shrink-0 text-[11px] font-semibold">
-                      {formatCents(selected.amount)}
-                    </span>
-                  </div>
-                  <p className="text-[9px] text-ink-4">无规则命中，归入后会计入当月统计</p>
+                  <p className="text-[10px] leading-relaxed text-ink-4">
+                    在左侧勾选要归类的记录（可多选），再选择分类确认。单条与批量走同一套勾选流程。
+                  </p>
+                  {lastClassify ? (
+                    <>
+                      <Divider className="my-1" />
+                      <p className="text-[9.5px] text-ink-3">
+                        最近一次：归入「{lastClassify.categoryName}」{lastClassify.entries.length} 笔
+                      </p>
+                      <Button
+                        variant="ghost"
+                        onClick={() => void undo()}
+                        className={cx(
+                          "self-start",
+                          undoBusy && "pointer-events-none opacity-60",
+                        )}
+                      >
+                        <Undo2 size={10} />
+                        {undoBusy ? "撤销中…" : "撤销上一步"}
+                      </Button>
+                    </>
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  {singleChecked ? (
+                    <>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="truncate text-[11px] font-semibold">
+                          {singleChecked.merchant}
+                        </p>
+                        <span className="nums shrink-0 text-[11px] font-semibold">
+                          {formatCents(singleChecked.amount)}
+                        </span>
+                      </div>
+                      <p className="text-[9px] text-ink-4">
+                        {SOURCE_LABEL[singleChecked.source]} ·{" "}
+                        {formatTxTime(singleChecked.occurredAt)} · 无规则命中
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[11px] font-semibold">
+                          批量归类 · {checkedOnPage.length} 笔
+                        </p>
+                        <span className="nums shrink-0 text-[11px] font-semibold">
+                          {formatCents(selectedAmount)}
+                        </span>
+                      </div>
+                      <p className="text-[9px] text-ink-4">已勾选的记录将统一归入同一分类</p>
+                    </>
+                  )}
 
                   <Divider className="my-1" />
 
                   <p className="text-[9.5px] text-ink-3">① 指定分类</p>
                   <div className="flex flex-wrap gap-1.5">
-                    {categories.map((category) => {
+                    {availableCategories.map((category) => {
                       const active = category.id === categoryId;
                       return (
                         <button
@@ -321,13 +549,29 @@ export function InboxView() {
                       );
                     })}
                   </div>
+                  {availableCategories.length === 0 ? (
+                    <p className="text-[9px] text-ink-4">
+                      暂无可用分类，请先到分类页新建一个。
+                    </p>
+                  ) : null}
+                  {directions.size > 1 ? (
+                    <p className="text-[9px] leading-relaxed text-warn-ink">
+                      勾选里同时有收入与支出：一次只能按一种方向归类，方向不一致的记录会被跳过。
+                    </p>
+                  ) : null}
 
                   <Divider className="my-1" />
 
-                  <label className="flex items-start gap-1.5 text-[9.5px] text-ink-2">
+                  <label
+                    className={cx(
+                      "flex items-start gap-1.5 text-[9.5px] text-ink-2",
+                      !singleChecked && "opacity-50",
+                    )}
+                  >
                     <input
                       type="checkbox"
                       checked={withRule}
+                      disabled={!singleChecked}
                       onChange={(event) => setWithRule(event.target.checked)}
                       className="mt-0.5 h-3 w-3 accent-coral"
                     />
@@ -336,76 +580,42 @@ export function InboxView() {
                   <input
                     value={keyword}
                     onChange={(event) => setKeyword(event.target.value)}
-                    disabled={!withRule}
+                    disabled={!withRule || !singleChecked}
                     placeholder="关键词"
                     className={cx(
                       "w-full rounded-sm border border-line bg-surface px-2 py-1.5 text-[10px] outline-none placeholder:text-ink-4 focus:border-coral focus:ring-2 focus:ring-coral-100",
-                      !withRule && "opacity-50",
+                      (!withRule || !singleChecked) && "opacity-50",
                     )}
                   />
-                  <p className="text-[9px] text-ink-4">用户规则优先于内置词库，命中后不再进收件箱</p>
+                  <p className="text-[9px] leading-relaxed text-ink-4">
+                    {singleChecked
+                      ? "用户规则优先于内置词库，命中后不再进收件箱"
+                      : "批量归类只改分类，不沉淀规则；需要建规则时勾选单条处理"}
+                  </p>
 
                   <div className="mt-1 flex flex-wrap items-center gap-1.5">
                     <Button
                       variant="primary"
-                      onClick={() => void classify([selected.id], withRule)}
-                      className={cx(!categoryId && "pointer-events-none opacity-50")}
+                      onClick={() => void classify()}
+                      className={cx((!categoryId || busy) && "pointer-events-none opacity-50")}
                     >
-                      确认归类
+                      {busy
+                        ? "归类中…"
+                        : `确认归类${checkedOnPage.length > 1 ? `（${checkedOnPage.length} 笔）` : ""}`}
                     </Button>
                     <Button
                       variant="ghost"
-                      onClick={() => void classify([selected.id], false)}
-                      className={cx(!categoryId && "pointer-events-none opacity-50")}
+                      onClick={() => setChecked([])}
+                      className={cx(busy && "pointer-events-none opacity-50")}
                     >
-                      仅本次
+                      清空选择
                     </Button>
                   </div>
-
-                  {notice ? (
-                    <p
-                      className={cx(
-                        "mt-1 rounded-sm border px-2.5 py-1.5 text-[9.5px] leading-relaxed",
-                        notice.tone === "ok"
-                          ? "border-mint-100 bg-mint-50 text-mint-ink"
-                          : "border-alert-100 bg-alert-50 text-alert-ink",
-                      )}
-                    >
-                      {notice.text}
-                    </p>
-                  ) : null}
-
-                  {busy ? <p className="text-[9px] text-ink-4">处理中…</p> : null}
+                  <p className="text-[9px] leading-relaxed text-ink-4">
+                    归类完成后可在上方提示条点「撤销上一步」一键回退。
+                  </p>
                 </>
-              ) : (
-                <p className="text-[10px] text-ink-4">左侧选一笔，开始归类。</p>
               )}
-            </div>
-          </Card>
-
-          <Card flat>
-            <CardHeader title="批量处理" />
-            <div className="flex flex-col gap-2 px-4 pb-4 text-[9.5px]">
-              <div className="flex items-center justify-between">
-                <span className="text-ink-3">已选 {checked.length} 笔</span>
-                <button
-                  type="button"
-                  onClick={() => setChecked(checked.length === total ? [] : (items.map((item) => item.id) ?? []))}
-                  className="text-ink-2 underline decoration-dotted underline-offset-2"
-                >
-                  {checked.length === total ? "取消全选" : "全选本页"}
-                </button>
-              </div>
-              <Button
-                variant="tiny"
-                onClick={() => void classify(checked, false)}
-                className={cx((checked.length === 0 || !categoryId) && "pointer-events-none opacity-50")}
-              >
-                批量归类（沿用右侧分类）
-              </Button>
-              <p className="text-[9px] leading-relaxed text-ink-4">
-                批量归类只改分类、不建规则；需要沉淀规则时逐条处理。
-              </p>
             </div>
           </Card>
         </div>
