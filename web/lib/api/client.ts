@@ -26,7 +26,6 @@ import type {
   Persona,
   Persuasion,
   PurchaseIntent,
-  RuleTestResult,
   SimilarMatch,
   Transaction,
   TransactionPatch,
@@ -35,8 +34,11 @@ import type {
   TxQuery,
   UserSettings,
   WardrobeItem,
+  WardrobeImageUpload,
   WardrobeQuery,
 } from "@/lib/api/types";
+// 显式相对路径 + .ts 扩展：Node 原生 test runner 直接跑 TS 时需要（同 lib/wardrobe.ts）
+import { resolveAssetPath } from "../asset-url.ts";
 
 /**
  * 唯一的 HTTP 出口（对应设计基线 §7.2）。
@@ -343,13 +345,6 @@ export function deleteRule(id: string): Promise<void> {
   return request<void>(`/category-rules/${id}`, { method: "DELETE" });
 }
 
-export function testRule(name: string): Promise<RuleTestResult> {
-  return request<RuleTestResult>("/category-rules/test", {
-    method: "POST",
-    body: JSON.stringify({ name }),
-  });
-}
-
 /* ------------------------------------------------------------------ 收件箱 */
 
 /** 对齐后端 GET /transactions/inbox：返回分页对象 Page<Transaction> */
@@ -438,8 +433,31 @@ export function createWardrobeItem(input: NewWardrobeItemInput): Promise<Wardrob
   });
 }
 
+/**
+ * 上传衣橱图片（BE-04 / §5.2）：multipart/form-data，字段名 `file`。
+ * 只接受 jpg / png / webp 且不超过 5MB；返回可访问地址与内容哈希。
+ */
+export function uploadWardrobeImage(file: File): Promise<WardrobeImageUpload> {
+  const form = new FormData();
+  form.append("file", file);
+  return request<WardrobeImageUpload>("/wardrobe-items/image", {
+    method: "POST",
+    body: form,
+  });
+}
+
 export function getWardrobeItem(id: string): Promise<WardrobeItem> {
   return request<WardrobeItem>(`/wardrobe-items/${id}`);
+}
+
+/**
+ * 图片等静态资源地址：后端返回的是站内路径（如 `/uploads/wardrobe/2026/12/x.png`）。
+ * - 同源部署（反向代理）时原样使用；
+ * - 直连后端开发时（`NEXT_PUBLIC_API_BASE=http://127.0.0.1:8000/api/v1`）补上后端源，
+ *   否则浏览器会去前端端口找 `/uploads` 导致 404。
+ */
+export function resolveAssetUrl(path: string | null | undefined): string | null {
+  return resolveAssetPath(path, USING_DEV_STUB ? "" : RAW_BASE);
 }
 
 /** 对齐 §7.2：PATCH /wardrobe-items/{id}（P13 详情页用，P12 暂不调用） */

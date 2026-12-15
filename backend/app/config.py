@@ -46,6 +46,10 @@ class Settings:
     warn_bps: int = 8000
     alert_bps: int = 10000
     max_upload_bytes: int = 10 * 1024 * 1024
+    # 衣橱图片（BE-04）：落盘目录、对外同源前缀与单张上限（默认 5MB）
+    uploads_dir: str = "uploads"
+    uploads_url_prefix: str = "/uploads"
+    wardrobe_image_max_bytes: int = 5 * 1024 * 1024
     cors_origins: tuple[str, ...] = ("http://localhost:3000", "http://127.0.0.1:3000")
     seed_on_startup: bool = True
     create_schema_on_startup: bool = False
@@ -74,6 +78,9 @@ class Settings:
             warn_bps=_env_int("BUDGET_WARN_BPS", 8000),
             alert_bps=_env_int("BUDGET_ALERT_BPS", 10000),
             max_upload_bytes=_env_int("MAX_UPLOAD_BYTES", 10 * 1024 * 1024),
+            uploads_dir=os.getenv("UPLOADS_DIR", "uploads"),
+            uploads_url_prefix=os.getenv("UPLOADS_URL_PREFIX", "/uploads"),
+            wardrobe_image_max_bytes=_env_int("WARDROBE_IMAGE_MAX_BYTES", 5 * 1024 * 1024),
             cors_origins=_env_list(
                 "CORS_ORIGINS", ("http://localhost:3000", "http://127.0.0.1:3000")
             ),

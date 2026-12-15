@@ -1,4 +1,4 @@
-# ChargeUP 同源入口：/api/* 转发到 FastAPI，其余交给 Next.js
+# ChargeUP 同源入口：/api/* 与 /uploads/* 转发到 FastAPI，其余交给 Next.js
 # 这样浏览器只访问一个源（默认 http://127.0.0.1:8080），无需 CORS。
 
 :80 {
@@ -9,6 +9,11 @@
 			header_up X-Forwarded-Proto {scheme}
 			header_up X-Forwarded-For {remote_host}
 		}
+	}
+
+	# 衣橱图片（BE-04）：由 API 容器的 /uploads 静态目录同源提供
+	handle /uploads/* {
+		reverse_proxy api:8000
 	}
 
 	handle {

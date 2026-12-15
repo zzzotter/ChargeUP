@@ -53,6 +53,10 @@ services:
       DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
       DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-chat}
       AI_TIMEOUT_SECONDS: ${AI_TIMEOUT_SECONDS:-8}
+      # 衣橱图片（BE-04）：落盘到独立命名卷，容器重启不丢
+      UPLOADS_DIR: /data/uploads
+    volumes:
+      - chargeup_uploads:/data/uploads
     expose:
       - "8000"
     healthcheck:
@@ -101,3 +105,4 @@ services:
 
 volumes:
   chargeup_pgdata:
+  chargeup_uploads:

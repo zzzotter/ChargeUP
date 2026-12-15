@@ -55,6 +55,23 @@ export function firstWornIsValid(purchasedAt: string, firstWornAt: string | null
   return dateDiffDays(localDate(firstWornAt), localDate(purchasedAt)) >= 0;
 }
 
+/** 衣橱图片的校验口径（BE-04 / §5.2）：与后端上传端点保持一致 */
+export const WARDROBE_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+export const WARDROBE_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
+
+/**
+ * 上传前的本地校验：返回给用户看的错误文案，通过时返回 null。
+ * 服务端会再按文件头校验一次（改扩展名绕不过去）。
+ */
+export function validateWardrobeImage(input: { type: string; size: number }): string | null {
+  if (!(WARDROBE_IMAGE_TYPES as readonly string[]).includes(input.type)) {
+    return "只支持 jpg / png / webp 图片";
+  }
+  if (input.size <= 0) return "图片文件为空，请重新选择";
+  if (input.size > WARDROBE_IMAGE_MAX_BYTES) return "图片不能超过 5MB，请压缩后再试";
+  return null;
+}
+
 /** 建档成功后的随机鼓励文案（§F9 第 5 步），可在页面上关闭 */
 export const ENCOURAGEMENTS = [
   "又给衣橱记了一笔，平均到每天就没那么心疼了。",

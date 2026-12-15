@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from app.config import Settings
 from app.infrastructure.db import Database
@@ -146,6 +148,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             prefix=settings.api_prefix,
             dependencies=[Depends(require_token)],
         )
+
+    # 衣橱图片（BE-04）：同源静态目录，反向代理无需额外域名
+    uploads_root = Path(settings.uploads_dir)
+    uploads_root.mkdir(parents=True, exist_ok=True)
+    app.mount(
+        settings.uploads_url_prefix,
+        StaticFiles(directory=uploads_root),
+        name="uploads",
+    )
 
     return app
 

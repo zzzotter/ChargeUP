@@ -43,6 +43,7 @@ import { SEED_TRANSACTIONS } from "@/lib/fixtures";
 import { dailyCostCents, dateDiffDays, daysSince, firstWornIsValid } from "@/lib/wardrobe";
 import { similarityScore } from "@/lib/intents";
 import { todayISO } from "@/lib/clock";
+import { createHash } from "node:crypto";
 
 export class StoreError extends Error {
   constructor(
@@ -772,6 +773,64 @@ export function listImportsPage(
  */
 type WardrobeRecord = Omit<WardrobeItem, "dailyCost" | "daysSince">;
 
+/** 开发桩的图片存储：进程内保存，重启即清空（与其余内存数据一致） */
+const WARDROBE_IMAGES = new Map<string, { data: ArrayBuffer; contentType: string }>();
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+function detectImageExtension(bytes: Uint8Array): { ext: string; contentType: string } | null {
+  const startsWith = (prefix: number[]) => prefix.every((byte, index) => bytes[index] === byte);
+  if (startsWith([0xff, 0xd8, 0xff])) return { ext: "jpg", contentType: "image/jpeg" };
+  if (startsWith([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+    return { ext: "png", contentType: "image/png" };
+  if (
+    startsWith([0x52, 0x49, 0x46, 0x46]) &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return { ext: "webp", contentType: "image/webp" };
+  }
+  return null;
+}
+
+/** 上传衣橱图片（对齐 BE-04 / §5.2）：按文件头判类型，按内容哈希去重 */
+export function saveWardrobeImage(data: ArrayBuffer): { imageUrl: string; imageHash: string } {
+  const bytes = new Uint8Array(data);
+  if (bytes.length === 0) {
+    throw new StoreError(422, "VALIDATION_ERROR", "图片文件为空，请重新选择", [
+      { field: "file", reason: "图片文件为空，请重新选择" },
+    ]);
+  }
+  const detected = detectImageExtension(bytes);
+  if (!detected) {
+    throw new StoreError(422, "VALIDATION_ERROR", "只支持 jpg / png / webp 图片", [
+      { field: "file", reason: "只支持 jpg / png / webp 图片" },
+    ]);
+  }
+  if (bytes.length > MAX_IMAGE_BYTES) {
+    throw new StoreError(422, "VALIDATION_ERROR", "图片不能超过 5MB", [
+      { field: "file", reason: "图片不能超过 5MB" },
+    ]);
+  }
+
+  const imageHash = createHash("sha256").update(Buffer.from(data)).digest("hex");
+  const fileName = `${imageHash.slice(0, 16)}.${detected.ext}`;
+  if (!WARDROBE_IMAGES.has(fileName)) {
+    WARDROBE_IMAGES.set(fileName, { data, contentType: detected.contentType });
+  }
+  return {
+    imageUrl: `/api/dev/wardrobe-items/image/${fileName}`,
+    imageHash,
+  };
+}
+
+export function getWardrobeImage(
+  fileName: string,
+): { data: ArrayBuffer; contentType: string } | null {
+  return WARDROBE_IMAGES.get(fileName) ?? null;
+}
+
 const WARDROBE: WardrobeRecord[] = [
   {
     id: "w1",
@@ -781,6 +840,7 @@ const WARDROBE: WardrobeRecord[] = [
     firstWornAt: "2026-10-20T00:00:00+08:00",
     categoryId: "shopping",
     imageHash: "3f2a9c1d7b6e4f8091a2b3c4d5e6f70819a2b3c4d5e6f70819a2b3c4d5e6f708",
+    imageUrl: null,
     deletedAt: null,
   },
   {
@@ -791,6 +851,7 @@ const WARDROBE: WardrobeRecord[] = [
     firstWornAt: "2026-08-05T00:00:00+08:00",
     categoryId: "shopping",
     imageHash: null,
+    imageUrl: null,
     deletedAt: null,
   },
   {
@@ -801,6 +862,7 @@ const WARDROBE: WardrobeRecord[] = [
     firstWornAt: null,
     categoryId: "shopping",
     imageHash: null,
+    imageUrl: null,
     deletedAt: null,
   },
   {
@@ -812,6 +874,7 @@ const WARDROBE: WardrobeRecord[] = [
     firstWornAt: "2026-09-03T00:00:00+08:00",
     categoryId: "shopping",
     imageHash: null,
+    imageUrl: null,
     deletedAt: null,
   },
 ];
@@ -937,6 +1000,10 @@ function validateWardrobeInput(
     details.push({ field: "imageHash", reason: "图片哈希不能超过 128 字符" });
   }
 
+  if (typeof input.imageUrl === "string" && input.imageUrl.length > 1024) {
+    details.push({ field: "imageUrl", reason: "图片地址不能超过 1024 字符" });
+  }
+
   if (details.length > 0) {
     throw new StoreError(422, "VALIDATION_ERROR", "字段校验失败", details);
   }
@@ -954,6 +1021,7 @@ export function createWardrobeItem(input: NewWardrobeItemInput): WardrobeItem {
     firstWornAt: input.firstWornAt ?? null,
     categoryId: input.categoryId ?? null,
     imageHash: input.imageHash ?? null,
+    imageUrl: input.imageUrl ?? null,
     deletedAt: null,
   };
   WARDROBE.unshift(record);
@@ -985,6 +1053,7 @@ export function updateWardrobeItem(
   if (patch.clearCategory) record.categoryId = null;
   else if (patch.categoryId !== undefined) record.categoryId = patch.categoryId;
   if (patch.imageHash !== undefined) record.imageHash = patch.imageHash;
+  if (patch.imageUrl !== undefined) record.imageUrl = patch.imageUrl;
 
   return wardrobeView(record, todayISO());
 }

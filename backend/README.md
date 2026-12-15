@@ -140,6 +140,7 @@ P2 状态机/一次性延期/相似度/无密钥降级。
 | PATCH | `/alerts/{id}` | 标记已读 |
 | GET/PATCH | `/settings` | 时薪（整数分或 null）/ 人设 / 模块开关 |
 | GET/POST | `/wardrobe-items` | P1 列表（`q/categoryId/sort/page/pageSize`）/ 新增；`sort=purchasedAt|dailyCost|category` |
+| POST | `/wardrobe-items/image` | 图片上传（§5.2）：`multipart` 字段 `file`，jpg/png/webp ≤5MB → `{imageUrl, imageHash}`；`/uploads/**` 同源静态访问 |
 | GET/PATCH/DELETE | `/wardrobe-items/{id}` | 详情（`dailyCost/daysSince/wornTimeline`）/ 编辑 / 软删除 |
 | GET/POST | `/purchase-intents` | P2 列表（`status` 过滤）/ 新增 |
 | GET | `/purchase-intents/{id}` | 详情（含 `remainingSeconds/expired`） |

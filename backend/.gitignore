@@ -6,3 +6,5 @@ __pycache__/
 .env
 *.sqlite3
 .pgdata/
+# 衣橱图片落盘目录（BE-04）：运行时生成，不入库
+uploads/

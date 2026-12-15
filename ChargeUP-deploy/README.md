@@ -216,7 +216,7 @@ handle /api/* {
 | 项 | 状态 | 影响 |
 | --- | --- | --- |
 | 截图 OCR | 页面标注第 19 天实现 | 截图入账入口不可用，其余导入正常 |
-| 图片上传 | 设计为“原图不上传”，仅本地 SHA-256 | 无服务端图片存储；同图复用仅体现在哈希 |
+| 图片上传 | 已支持真实上传（`POST /api/v1/wardrobe-items/image`，落盘 `chargeup_uploads` 卷，同源 `/uploads/*` 访问） | 单张 ≤5MB、仅 jpg/png/webp |
 | CLIP 精排 | 后端仅元数据粗筛 | 相似度可用但不含视觉精排 |
 | 设置页开关 | 门禁生效，但设置页暂无开关控件 | 需调 `PATCH /settings` 或等前端补齐 |
 
@@ -231,7 +231,7 @@ handle /api/* {
 | `start.bat` / `stop.bat` | Windows 一键启动 / 停止（Docker 路径） |
 | `docker-compose.yml` | db + api + web + caddy 四服务编排 |
 | `web.Dockerfile` | Next.js 多阶段构建（构建期写入 `/api/v1`） |
-| `Caddyfile` | 同源反向代理：`/api/*` → api，其余 → web |
+| `Caddyfile` | 同源反向代理：`/api/*`、`/uploads/*` → api，其余 → web |
 | `.env.example` | 交付态环境变量模板 |
 | `scripts/smoke.ps1` | 启动后冒烟检查 |
 

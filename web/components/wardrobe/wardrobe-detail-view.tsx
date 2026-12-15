@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Check, ChevronLeft, History, Sparkles, Trash2, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Check, ChevronLeft, History, ImageOff, ImagePlus, Sparkles, Trash2, X } from "lucide-react";
 
 import { ModuleDisabledCard } from "@/components/module-gate";
 import {
@@ -24,6 +24,8 @@ import {
   ApiError,
   deleteWardrobeItem,
   getWardrobeItem,
+  resolveAssetUrl,
+  uploadWardrobeImage,
   updateWardrobeItem,
 } from "@/lib/api/client";
 import type { WardrobeItem } from "@/lib/api/types";
@@ -32,7 +34,13 @@ import { isCategoryActive, selectableCategories } from "@/lib/category-select";
 import { dismissFeedback, feedbackEnabled, isFeedbackDismissed } from "@/lib/feedback";
 import { formatCents, parseYuanToCents } from "@/lib/format";
 import { isModuleEnabled, useModules } from "@/lib/modules";
-import { dateDiffDays, localDate, pickEncouragement, previewDailyCost } from "@/lib/wardrobe";
+import {
+  dateDiffDays,
+  localDate,
+  pickEncouragement,
+  previewDailyCost,
+  validateWardrobeImage,
+} from "@/lib/wardrobe";
 
 type Status = "loading" | "ready" | "error";
 type Notice = { tone: "ok" | "err"; text: string } | null;
@@ -66,6 +74,14 @@ export function WardrobeDetailView({ id }: { id: string }) {
   const [categoryId, setCategoryId] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
 
+  // 图片：真实上传后由服务端返回地址，保存时随物品一起提交（FE-08）
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [imageHash, setImageHash] = useState<string | null>(null);
+  const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [imageBusy, setImageBusy] = useState(false);
+  const [imageError, setImageError] = useState<string | null>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -90,6 +106,10 @@ export function WardrobeDetailView({ id }: { id: string }) {
     setPurchasedAt(dateOnly(record.purchasedAt));
     setFirstWornAt(dateOnly(record.firstWornAt));
     setCategoryId(record.categoryId ?? "");
+    setImageUrl(record.imageUrl);
+    setImageHash(record.imageHash);
+    setImagePreview(null);
+    setImageError(null);
     setErrors({});
   }, []);
 
@@ -126,6 +146,38 @@ export function WardrobeDetailView({ id }: { id: string }) {
   // 反馈文案：总开关（modules.feedback）+ 用户已一键关闭，任一为否则不展示
   const feedbackVisible = feedbackEnabled(modules) && showFeedback && !feedbackClosed;
   const encouragement = useMemo(() => pickEncouragement(Number(id) || 7), [id]);
+  /** 展示优先用本地预览（上传中），其次用服务端地址 */
+  const shownImage = imagePreview ?? resolveAssetUrl(imageUrl);
+
+  useEffect(() => {
+    return () => {
+      if (imagePreview) URL.revokeObjectURL(imagePreview);
+    };
+  }, [imagePreview]);
+
+  const handleImage = useCallback(async (file: File | null) => {
+    if (!file) return;
+    setImageError(null);
+    const problem = validateWardrobeImage(file);
+    if (problem) {
+      setImageError(problem);
+      return;
+    }
+
+    setImagePreview(URL.createObjectURL(file));
+    setImageBusy(true);
+    try {
+      const uploaded = await uploadWardrobeImage(file);
+      setImageUrl(uploaded.imageUrl);
+      setImageHash(uploaded.imageHash);
+      setNotice({ tone: "ok", text: "图片已上传，点「保存修改」后生效" });
+    } catch (error) {
+      setImagePreview(null);
+      setImageError(error instanceof ApiError ? error.message : "图片上传失败，请稍后重试");
+    } finally {
+      setImageBusy(false);
+    }
+  }, []);
 
   async function handleSave() {
     if (!item) return;
@@ -146,6 +198,10 @@ export function WardrobeDetailView({ id }: { id: string }) {
         name: name.trim(),
         price: priceCents,
         purchasedAt: purchasedIso as string,
+        // 只有真的换过图才提交，避免把已有图片地址覆盖成空
+        ...(imageUrl && imageUrl !== item.imageUrl
+          ? { imageUrl, imageHash: imageHash ?? undefined }
+          : {}),
         // 清空与赋值必须二选一，避免后端「互斥」校验 422
         ...(firstWornIso ? { firstWornAt: firstWornIso } : { clearFirstWorn: true }),
         ...(categoryId ? { categoryId } : { clearCategory: true }),
@@ -355,14 +411,54 @@ export function WardrobeDetailView({ id }: { id: string }) {
             </label>
           </div>
 
+          <div className="mt-4 border-t border-line-soft pt-3">
+            <p className="mb-2 text-[9.5px] text-ink-3">物品图片</p>
+            <div className="flex flex-wrap items-start gap-3">
+              <button
+                type="button"
+                onClick={() => imageInputRef.current?.click()}
+                className="press relative h-[86px] w-[86px] shrink-0 overflow-hidden rounded-sm border border-dashed border-line bg-canvas text-ink-4 hover:bg-sunken"
+                aria-label={shownImage ? "更换物品图片" : "选择物品图片"}
+              >
+                {shownImage ? (
+                  <img src={shownImage} alt="物品图片" className="h-full w-full object-cover" />
+                ) : (
+                  <span className="flex h-full w-full flex-col items-center justify-center gap-1">
+                    <ImagePlus size={16} />
+                    <span className="text-[9px]">选择图片</span>
+                  </span>
+                )}
+              </button>
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="hidden"
+                onChange={(event) => void handleImage(event.target.files?.[0] ?? null)}
+              />
+
+              <div className="min-w-0 flex-1 text-[9.5px] leading-relaxed">
+                {imageError ? (
+                  <p className="text-alert-ink">{imageError}</p>
+                ) : imageBusy ? (
+                  <p className="text-ink-4">正在上传图片…</p>
+                ) : (
+                  <p className="text-ink-4">
+                    支持 jpg / png / webp，单张不超过 5MB。点图片可更换，保存修改后生效；同一张图不会重复占用空间。
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+
           <div className="mt-4 flex flex-wrap items-center gap-2">
             <Button
               variant="primary"
               onClick={() => void handleSave()}
-              className={cx(saving && "pointer-events-none opacity-60")}
+              className={cx((saving || imageBusy) && "pointer-events-none opacity-60")}
             >
               <Check size={12} />
-              {saving ? "保存中…" : "保存修改"}
+              {saving ? "保存中…" : imageBusy ? "等图片上传…" : "保存修改"}
             </Button>
             <Button
               variant="ghost"
@@ -398,6 +494,19 @@ export function WardrobeDetailView({ id }: { id: string }) {
         </Card>
 
         <div className="flex flex-col gap-3">
+          <Card className="overflow-hidden">
+            <div className="relative aspect-[4/3] w-full bg-sunken">
+              {shownImage ? (
+                <img src={shownImage} alt={item.name} className="h-full w-full object-cover" />
+              ) : (
+                <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-ink-4">
+                  <ImageOff size={20} strokeWidth={1.5} />
+                  <span className="text-[9px]">还没有图片</span>
+                </div>
+              )}
+            </div>
+          </Card>
+
           <Card className="p-4">
             <h2 className="text-[11px] font-semibold text-ink-2">日均成本</h2>
             <div className="mt-2 rounded-sm bg-mint-50 px-3 py-3 text-center">

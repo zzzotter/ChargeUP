@@ -3,7 +3,15 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowDownWideNarrow, ChevronLeft, ChevronRight, Plus, Search, Sparkles } from "lucide-react";
+import {
+  ArrowDownWideNarrow,
+  ChevronLeft,
+  ChevronRight,
+  ImageOff,
+  Plus,
+  Search,
+  Sparkles,
+} from "lucide-react";
 
 import { FeedbackBanner } from "@/components/wardrobe/feedback-banner";
 import { ModuleDisabledCard } from "@/components/module-gate";
@@ -20,7 +28,7 @@ import {
   Skeleton,
   cx,
 } from "@/components/ui";
-import { ApiError, getWardrobeItem, listWardrobeItems } from "@/lib/api/client";
+import { ApiError, getWardrobeItem, listWardrobeItems, resolveAssetUrl } from "@/lib/api/client";
 import type { WardrobeItem } from "@/lib/api/types";
 import { nameOf, useCategories } from "@/lib/categories";
 import { dismissFeedback, feedbackEnabled, isFeedbackDismissed } from "@/lib/feedback";
@@ -229,11 +237,13 @@ export function WardrobeView() {
           {status === "loading" ? (
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {Array.from({ length: 6 }).map((_, index) => (
-                <Card key={index} className="p-3">
-                  <Skeleton className="h-3 w-24" />
-                  <Skeleton className="mt-1.5 h-2 w-16" />
-                  <Skeleton className="mt-3 h-[52px] w-full" />
-                  <Skeleton className="mt-2 h-2 w-full" />
+                <Card key={index} className="overflow-hidden">
+                  <Skeleton className="aspect-[4/3] w-full rounded-none" />
+                  <div className="p-3">
+                    <Skeleton className="h-3 w-24" />
+                    <Skeleton className="mt-1.5 h-2 w-16" />
+                    <Skeleton className="mt-3 h-2 w-full" />
+                  </div>
                 </Card>
               ))}
             </div>
@@ -366,7 +376,7 @@ export function WardrobeView() {
   );
 }
 
-/** 单张物品卡：日均成本是视觉重心（薄荷绿底），其余信息降级为辅助 */
+/** 单张物品卡：图片占主体，日均成本压在图片下沿，其余信息围绕图片排布（FE-08 第 3 条） */
 function WardrobeCard({
   item,
   categories,
@@ -375,33 +385,50 @@ function WardrobeCard({
   categories: ReturnType<typeof useCategories>;
 }) {
   const categoryName = nameOf(categories, item.categoryId);
+  const imageSrc = resolveAssetUrl(item.imageUrl);
   return (
     <Link href={`/wardrobe/${item.id}`} className="block">
-      <article className="lift flex h-full flex-col rounded-md border border-line bg-surface p-3 shadow-1">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <h3 className="truncate text-[12px] font-semibold">{item.name}</h3>
-            <p className="mt-0.5 text-[9.5px] text-ink-4">
-              {categoryName ?? "未分类"} · 购入 {shortDate(item.purchasedAt)}
+      <article className="lift flex h-full flex-col overflow-hidden rounded-md border border-line bg-surface shadow-1">
+        <div className="relative aspect-[4/3] w-full overflow-hidden bg-sunken">
+          {imageSrc ? (
+            <img
+              src={imageSrc}
+              alt={item.name}
+              loading="lazy"
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-sunken text-ink-4">
+              <ImageOff size={20} strokeWidth={1.5} />
+              <span className="text-[9px]">还没有图片</span>
+            </div>
+          )}
+
+          <span className="absolute right-2 top-2">
+            <Chip tone={item.daysSince >= 30 ? "mint" : "default"}>已穿 {item.daysSince} 天</Chip>
+          </span>
+
+          <div className="absolute inset-x-2 bottom-2 rounded-sm bg-surface/95 px-2.5 py-1.5 shadow-1">
+            <p className="text-[8.5px] tracking-wide text-mint-ink">日均成本</p>
+            <p className="nums text-[17px] font-bold leading-tight text-mint-ink">
+              {formatCents(item.dailyCost)}
             </p>
           </div>
-          <Chip tone={item.daysSince >= 30 ? "mint" : "default"}>已穿 {item.daysSince} 天</Chip>
         </div>
 
-        <div className="mt-2.5 rounded-sm bg-mint-50 px-2.5 py-2 text-center">
-          <p className="text-[8.5px] tracking-wide text-mint-ink">日均成本</p>
-          <p className="nums text-[17px] font-bold leading-tight text-mint-ink">
-            {formatCents(item.dailyCost)}
+        <div className="flex flex-1 flex-col gap-1.5 p-3">
+          <h3 className="truncate text-[12px] font-semibold">{item.name}</h3>
+          <p className="truncate text-[9.5px] text-ink-4">
+            {categoryName ?? "未分类"} · 购入 {shortDate(item.purchasedAt)}
           </p>
-        </div>
-
-        <div className="mt-2 flex items-center justify-between gap-2 text-[9.5px] text-ink-3">
-          <span className="nums">购入价 {formatCents(item.price)}</span>
-          {item.firstWornAt ? (
-            <span>首穿 {shortDate(item.firstWornAt)}</span>
-          ) : (
-            <span className="text-ink-4">未填首穿 · 按 1 天</span>
-          )}
+          <div className="mt-auto flex items-center justify-between gap-2 text-[9.5px] text-ink-3">
+            <span className="nums">购入价 {formatCents(item.price)}</span>
+            {item.firstWornAt ? (
+              <span>首穿 {shortDate(item.firstWornAt)}</span>
+            ) : (
+              <span className="text-ink-4">未填首穿 · 按 1 天</span>
+            )}
+          </div>
         </div>
       </article>
     </Link>

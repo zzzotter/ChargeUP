@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from datetime import tzinfo
+from pathlib import Path
 
 from fastapi import Request
 
@@ -20,6 +21,7 @@ from app.application.wardrobe import WardrobeService
 from app.config import Settings
 from app.infrastructure.clock import SystemClock
 from app.infrastructure.db import Database
+from app.infrastructure.image_store import ImageStore
 
 LOGGER = logging.getLogger(__name__)
 
@@ -35,6 +37,11 @@ class Container:
         self.tz_fallback = self.tz_effective != settings.timezone
         self.clock = SystemClock()
         uow_factory = database.unit_of_work
+        self.image_store = ImageStore(
+            Path(settings.uploads_dir),
+            settings.uploads_url_prefix,
+            settings.wardrobe_image_max_bytes,
+        )
 
         self.statistics = StatisticsService(
             uow_factory, self.tz, self.clock, settings.refund_window_days

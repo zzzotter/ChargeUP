@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, File, Query, UploadFile
 
 from app.application.dto import CreateWardrobeItemCommand, UpdateWardrobeItemCommand
 from app.domain.errors import ModuleDisabledError
 from app.interfaces.api.deps import Container, get_container
+from app.infrastructure.image_store import invalid_image_error
 from app.interfaces.api.schemas import (
     Page,
+    WardrobeImageRead,
     WardrobeItemCreateRequest,
     WardrobeItemRead,
     WardrobeItemUpdateRequest,
@@ -71,6 +73,29 @@ def create_item(
         )
     )
     return wardrobe_item_to_read(view, container.tz)
+
+
+# 静态路径先于 /{item_id} 声明，避免 "image" 被当成物品 id
+@router.post(
+    "/image",
+    response_model=WardrobeImageRead,
+    summary="上传衣橱图片（BE-04 / §5.2）",
+    description="multipart/form-data，字段名 file；只接受 jpg/png/webp 且不超过 5MB，返回可访问地址与内容哈希。",
+    dependencies=[Depends(require_wardrobe_module)],
+)
+async def upload_image(
+    file: UploadFile = File(..., description="jpg / png / webp 图片，单张 ≤ 5MB"),
+    container: Container = Depends(get_container),
+) -> WardrobeImageRead:
+    max_bytes = container.settings.wardrobe_image_max_bytes
+    declared_size = getattr(file, "size", None)
+    if isinstance(declared_size, int) and declared_size > max_bytes:
+        raise invalid_image_error(f"图片不能超过 {max_bytes // (1024 * 1024)}MB")
+
+    stored = container.image_store.save_wardrobe_image(
+        await file.read(), now=container.clock.now()
+    )
+    return WardrobeImageRead(image_url=stored.image_url, image_hash=stored.image_hash)
 
 
 @router.get(

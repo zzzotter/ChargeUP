@@ -487,6 +487,13 @@ class WardrobeTimelineRead(ApiModel):
     label: str
 
 
+class WardrobeImageRead(ApiModel):
+    """§5.2：图片上传结果，地址可直接用于 <img src>。"""
+
+    image_url: str
+    image_hash: str
+
+
 class WardrobeItemRead(ApiModel):
     id: str
     name: str

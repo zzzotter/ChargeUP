@@ -7,6 +7,8 @@ import {
   daysSince,
   firstWornIsValid,
   previewDailyCost,
+  validateWardrobeImage,
+  WARDROBE_IMAGE_MAX_BYTES,
 } from "../lib/wardrobe.ts";
 
 test("已穿天数：首穿为空兜底为 1", () => {
@@ -51,6 +53,31 @@ test("首穿日期不得早于购入日期", () => {
   assert.equal(firstWornIsValid("2026-11-01T00:00:00+08:00", null), true);
   assert.equal(firstWornIsValid("2026-11-01T00:00:00+08:00", "2026-11-05T00:00:00+08:00"), true);
   assert.equal(firstWornIsValid("2026-11-01T00:00:00+08:00", "2026-10-25T00:00:00+08:00"), false);
+});
+
+test("图片校验：只收 jpg / png / webp，且不超过 5MB", () => {
+  assert.equal(validateWardrobeImage({ type: "image/jpeg", size: 1024 }), null);
+  assert.equal(validateWardrobeImage({ type: "image/png", size: 1024 }), null);
+  assert.equal(validateWardrobeImage({ type: "image/webp", size: 1024 }), null);
+
+  assert.equal(
+    validateWardrobeImage({ type: "image/gif", size: 1024 }),
+    "只支持 jpg / png / webp 图片",
+  );
+  assert.equal(
+    validateWardrobeImage({ type: "text/csv", size: 1024 }),
+    "只支持 jpg / png / webp 图片",
+  );
+  assert.equal(validateWardrobeImage({ type: "image/png", size: 0 }), "图片文件为空，请重新选择");
+  assert.equal(
+    validateWardrobeImage({ type: "image/png", size: WARDROBE_IMAGE_MAX_BYTES + 1 }),
+    "图片不能超过 5MB，请压缩后再试",
+  );
+  // 恰好 5MB 是允许的
+  assert.equal(
+    validateWardrobeImage({ type: "image/png", size: WARDROBE_IMAGE_MAX_BYTES }),
+    null,
+  );
 });
 
 test("日期差：跨月与跨年", () => {

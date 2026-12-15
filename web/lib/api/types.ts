@@ -299,15 +299,16 @@ export type WardrobeItem = {
   purchasedAt: string;
   firstWornAt: string | null;
   categoryId: string | null;
-  /** 图片内容哈希（浏览器本地计算），用于「复用已有存储」提示 */
+  /** 图片内容哈希（上传接口返回），用于「同一张图」去重提示 */
   imageHash: string | null;
+  /** 服务端保存后的图片地址，直接用于 <img src>；null 表示没传图 */
+  imageUrl: string | null;
   /** 日均成本，整数「分」 */
   dailyCost: number;
   /** 已穿天数；首穿日期为空或为未来日期时兜底为 1 */
   daysSince: number;
   deletedAt: string | null;
   /** 后端扩展字段（P13 详情/时间线用），列表页不依赖 */
-  imageUrl?: string | null;
   wornTimeline?: Array<{ at: string; label: string }>;
 };
 
@@ -320,6 +321,14 @@ export type NewWardrobeItemInput = {
   firstWornAt?: string | null;
   /** 图片内容哈希；不传表示无图 */
   imageHash?: string | null;
+  /** 上传接口返回的图片地址；与 imageHash 一起提交 */
+  imageUrl?: string | null;
+};
+
+/** POST /wardrobe-items/image 的返回（§5.2）：地址可直接用于 <img src> */
+export type WardrobeImageUpload = {
+  imageUrl: string;
+  imageHash: string;
 };
 
 export type WardrobeQuery = {

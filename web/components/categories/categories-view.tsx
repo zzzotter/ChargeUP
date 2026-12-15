@@ -27,9 +27,8 @@ import {
   listRules,
   renameCategory,
   setCategoryActive,
-  testRule,
 } from "@/lib/api/client";
-import type { CategoryRule, CategoryType, CategoryWithCount, RuleTestResult } from "@/lib/api/types";
+import type { CategoryRule, CategoryType, CategoryWithCount } from "@/lib/api/types";
 import { invalidateCategories } from "@/lib/categories";
 import { selectableCategories } from "@/lib/category-select";
 
@@ -64,8 +63,6 @@ export function CategoriesView() {
 
   const [keyword, setKeyword] = useState("");
   const [ruleCategoryId, setRuleCategoryId] = useState("");
-  const [testName, setTestName] = useState("");
-  const [testResult, setTestResult] = useState<RuleTestResult | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
@@ -386,7 +383,7 @@ export function CategoriesView() {
           </div>
         </Card>
 
-        {/* 右：规则 + 测试器 */}
+        {/* 右：关键词规则 */}
         <div className="flex flex-col gap-3">
           <Card>
             <CardHeader
@@ -490,61 +487,6 @@ export function CategoriesView() {
             </div>
           </Card>
 
-          <Card flat>
-            <CardHeader title="规则测试器" hint="只试算，不保存" />
-            <div className="flex flex-col gap-2 px-4 pb-4">
-              <div className="flex items-center gap-1.5">
-                <input
-                  value={testName}
-                  onChange={(event) => setTestName(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") void run(() => testRule(testName.trim()), () => "已试算");
-                  }}
-                  placeholder="输入商户名称，例如：星巴克臻选（国贸店）"
-                  className="min-w-0 flex-1 rounded-sm border border-line bg-surface px-2 py-1.5 text-[10px] outline-none placeholder:text-ink-4 focus:border-coral"
-                />
-                <Button
-                  variant="tiny"
-                  onClick={async () => {
-                    const name = testName.trim();
-                    setBusy(true);
-                    setNotice(null);
-                    try {
-                      const result = await testRule(name);
-                      setTestResult(result);
-                      setNotice({ tone: "ok", text: "试算完成（未写库）" });
-                    } catch (err) {
-                      setNotice({ tone: "err", text: err instanceof ApiError ? err.message : "试算失败" });
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                >
-                  测试
-                </Button>
-              </div>
-
-              {testResult ? (
-                <p className="text-[10px] leading-relaxed">
-                  {testResult.categoryId ? (
-                    <>
-                      命中规则「{testResult.keyword}」→{" "}
-                      <span className="font-semibold text-coral-ink">{testResult.categoryName}</span>
-                      <span className="text-ink-4">
-                        （{testResult.source === "USER" ? "你的规则，优先匹配" : "内置词库"}）
-                      </span>
-                    </>
-                  ) : (
-                    <span className="text-warn-ink">
-                      没有匹配到任何规则 → 这笔交易会进入待分类收件箱
-                    </span>
-                  )}
-                </p>
-              ) : (
-                <p className="text-[9.5px] text-ink-4">输入商户名可以试算匹配结果，不会影响任何数据。</p>
-              )}
-            </div>
-          </Card>
         </div>
       </div>
 
