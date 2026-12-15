@@ -299,3 +299,73 @@ def test_external_id_strips_trailing_whitespace_and_tab():
     ).encode()
     result = parse_csv(content, tzinfo=TZ)
     assert result.rows[0].external_id == "T-TAB"
+
+
+# ------------------------------------------- 第二轮集成：零钱通 / 超窗口退款 / 预付金
+
+
+def test_zero_money_fund_transfers_are_transfer():
+    content = (
+        "交易时间,交易类型,交易对方,商品,收/支,金额(元),当前状态,交易单号\n"
+        "2026-11-02 09:15:00,零钱通转入,理财通,零钱通转入,/,100.00,支付成功,Z1\n"
+        "2026-11-03 09:15:00,转入零钱通,理财通,转入零钱通,/,200.00,支付成功,Z2\n"
+        "2026-11-04 09:15:00,零钱通转出,理财通,零钱通转出,/,50.00,支付成功,Z3\n"
+        "2026-11-05 09:15:00,零钱通提现,理财通,提现,/,30.00,支付成功,Z4\n"
+    ).encode()
+    result = parse_csv(content, tzinfo=TZ)
+    assert [row.direction for row in result.rows] == [Direction.TRANSFER] * 4
+
+
+def test_missing_direction_uses_trade_type_before_defaulting():
+    content = (
+        "交易时间,交易类型,交易对方,商品,金额(元),当前状态,交易单号\n"
+        "2026-11-02 09:15:00,零钱通转入,理财通,零钱通转入,100.00,支付成功,M1\n"
+        "2026-11-03 09:15:00,商户消费,星巴克,拿铁,32.50,支付成功,M2\n"
+        "2026-11-04 09:15:00,其他,未知,未知,10.00,,M3\n"
+    ).encode()
+    result = parse_csv(content, tzinfo=TZ)
+    assert [row.direction for row in result.rows] == [
+        Direction.TRANSFER,
+        Direction.EXPENSE,
+        Direction.TRANSFER,
+    ]
+
+
+def test_closed_order_with_long_delayed_derived_refund_keeps_expense():
+    content = (
+        "交易时间,交易类型,交易对方,商品,收/支,金额(元),交易状态,交易单号\n"
+        "2026-11-01 09:15:00,即时到账交易,淘宝,卫衣,支出,100.00,交易关闭,ORD-9001\n"
+        "2026-12-20 09:15:00,退款,淘宝,卫衣退款,收入,100.00,退款成功,ORD-9001-1\n"
+        "2026-11-02 09:15:00,即时到账交易,京东,耳机,支出,80.00,交易关闭,ORD-9002\n"
+        "2026-12-25 09:15:00,退款,淘宝,耳机退款,收入,40.00,退款成功,ORD-9002-1\n"
+        "2026-11-03 09:15:00,即时到账交易,淘宝,日用品,支出,50.00,交易关闭,ORD-9003\n"
+        "2026-12-30 09:15:00,即时到账交易,淘宝,日用品退款,收入,50.00,退款成功,ORD-OTHER\n"
+    ).encode()
+    result = parse_csv(content, tzinfo=TZ)
+    assert [row.direction for row in result.rows] == [
+        Direction.EXPENSE,
+        Direction.INCOME,
+        Direction.EXPENSE,
+        Direction.INCOME,
+        Direction.EXPENSE,
+        Direction.INCOME,
+    ]
+
+
+def test_prepaid_shopping_fund_charge_and_refund_are_expense_and_income():
+    content = (
+        "交易时间,交易类型,交易对方,商品,收/支,金额(元),当前状态,交易单号\n"
+        "2026-11-02 09:15:00,转账红包,购物金,购物金充值,支出,50.00,支付成功,G1\n"
+        "2026-11-03 09:15:00,转账红包,购物金,购物金退回,不计收支,20.00,退款成功,G1-1\n"
+        "2026-11-04 09:15:00,转账红包,购物金,购物金充值,/,30.00,支付成功,G2\n"
+        "2026-11-05 09:15:00,转账红包,张三,红包退回,不计收支,20.00,退款成功,RED1\n"
+        "2026-11-06 09:15:00,转账红包,预付金,退回,/,10.00,已退回,ADV1\n"
+    ).encode()
+    result = parse_csv(content, tzinfo=TZ)
+    assert [row.direction for row in result.rows] == [
+        Direction.EXPENSE,
+        Direction.INCOME,
+        Direction.EXPENSE,
+        Direction.TRANSFER,
+        Direction.INCOME,
+    ]

@@ -224,14 +224,14 @@ class ImportService:
     def _link_refunds(
         self, uow: UnitOfWork, saved_candidates: Sequence[Transaction], now
     ) -> None:
-        """把新导入的退款流水与原支出建立 refund_of_transaction_id 关联。"""
+        """把新导入的退款流水与原支出建立 refund_of_transaction_id 关联。
+
+        退款可能跨月甚至更久才到账，订单号派生关系也不受时间窗口限制，
+        因此这里取全量未删除交易参与配对，时间窗口仅作为启发式匹配的优先级参考。
+        """
         if not saved_candidates:
             return
-        moment_list = [txn.occurred_at for txn in saved_candidates]
-        scope = uow.transactions.list_in_range(
-            min(moment_list) - self._refund_window,
-            max(moment_list) + self._refund_window,
-        )
+        scope = uow.transactions.list_all()
         self._apply_refund_links(uow, scope, saved_candidates, now)
 
     def _apply_refund_links(

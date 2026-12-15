@@ -398,6 +398,13 @@ class SqlAlchemyTransactionRepository:
         )
         return [_to_transaction(model) for model in self._session.scalars(stmt).all()]
 
+    def list_all(self, *, include_deleted: bool = False) -> list[Transaction]:
+        stmt = select(TransactionModel)
+        if not include_deleted:
+            stmt = stmt.where(TransactionModel.deleted_at.is_(None))
+        stmt = stmt.order_by(TransactionModel.occurred_at.asc(), TransactionModel.id.asc())
+        return [_to_transaction(model) for model in self._session.scalars(stmt).all()]
+
     def list_in_ranges(
         self,
         ranges: Sequence[tuple[datetime, datetime]],

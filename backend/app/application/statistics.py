@@ -51,11 +51,8 @@ class StatisticsService:
                 start, end = month_bounds(period, self._tz, start_day)
             except ValueError as exc:
                 raise ValidationError(str(exc)) from exc
-            # 多取前后各一个退款窗口，用于识别跨月退款对
-            window_start = start - self._window
-            window_end = end + self._window
-
-            scope = uow.transactions.list_in_range(window_start, window_end)
+            # 加载全部未删除交易参与退款配对：长间隔/跨月退款不再受固定窗口限制
+            scope = uow.transactions.list_all()
             categories = {category.id: category.name for category in uow.categories.list()}
 
         period_transactions = [txn for txn in scope if start <= txn.occurred_at < end]

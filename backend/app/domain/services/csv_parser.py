@@ -24,6 +24,7 @@ from app.domain.enums import Direction, ImportRowStatus, Source
 from app.domain.money import InvalidAmountError, parse_amount_to_cents
 from app.domain.redaction import redact_text
 from app.domain.services.categorization import normalize_text
+from app.domain.services.refunds import is_derived_refund_order_id
 from app.domain.time import as_utc, validate_transaction_time
 
 MAX_ISSUES = 50
@@ -216,12 +217,22 @@ def _parse_time(raw: str, tzinfo: ZoneInfo) -> datetime:
 _TRANSFER_KEYWORDS = (
     "零钱充值",
     "零钱提现",
+    "零钱通",
     "账户存取",
     "转账",
     "提现",
     "充值",
 )
-_REFUND_WINDOW = timedelta(days=7)
+_PREPAID_KEYWORDS = ("购物金", "预付金")
+_REFUND_HINTS = ("退款", "退回", "返还")
+_REAL_PAYMENT_KEYWORDS = ("商户消费", "消费", "即时到账交易", "付款", "支付")
+_REAL_PAYMENT_STATUS = ("支付成功", "交易成功", "已支付", "已付款", "扣款成功")
+
+
+def _has_refund_hint(context: str, status_text: str) -> bool:
+    return any(keyword in context for keyword in _REFUND_HINTS) or any(
+        keyword in status_text for keyword in _REFUND_HINTS
+    )
 
 
 def _looks_like_transfer_refund(context: str, status_text: str) -> bool:
@@ -231,10 +242,7 @@ def _looks_like_transfer_refund(context: str, status_text: str) -> bool:
     if "还款" in context and any(keyword in context for keyword in ("信用", "信用卡", "花呗", "借呗")):
         return True
     if any(keyword in context for keyword in ("转账", "红包")):
-        refund_hint = any(keyword in context for keyword in ("退款", "退回", "返还")) or any(
-            keyword in status_text for keyword in ("退款", "退回")
-        )
-        if refund_hint:
+        if _has_refund_hint(context, status_text):
             return True
     return False
 
@@ -246,27 +254,34 @@ def _parse_direction(
     description: str,
     status: str = "",
     *,
+    merchant: str = "",
     has_refund: bool = False,
 ) -> Direction:
     """方向判定：收/支 + 交易状态 + 交易分类综合判定。
 
-    优先级：转账红包退款/信用还款例外 > 真实退款 > 交易关闭 > 收/支显式值 >
-    交易类型关键词兜底 > 金额符号（D-02：显式收/支不被「转账」关键词覆盖）。
+    优先级：预付金退款/预付金充值 > 转账红包退款/信用还款例外 > 真实退款 >
+    交易关闭 > 收/支显式值 > 交易类型关键词兜底 > 真实扣款证据 > 中性兜底。
     """
     text = normalize_header(raw)
     status_text = normalize_header(status)
     trade_text = normalize_header(trade_type)
     context = normalize_header(f"{trade_type} {description}")
+    prepaid_context = normalize_header(f"{trade_type} {description} {merchant}")
+    is_prepaid = any(keyword in prepaid_context for keyword in _PREPAID_KEYWORDS)
 
-    # 1. 转账红包类退款、信用还款：即使平台标为收入或不计收支，也按 TRANSFER
-    if _looks_like_transfer_refund(context, status_text):
+    # 1. 预付金（购物金）：充值计支出、退回计收入，与转账红包/信用还款区分
+    if is_prepaid and _has_refund_hint(context, status_text):
+        return Direction.INCOME
+
+    # 2. 转账红包类退款、信用还款：即使平台标为收入或不计收支，也按 TRANSFER
+    if not is_prepaid and _looks_like_transfer_refund(context, status_text):
         return Direction.TRANSFER
 
-    # 2. 真实退款：支付宝「交易分类=退款」/ 微信「xxx-退款」/ 退款成功，统一计为 INCOME
+    # 3. 真实退款：支付宝「交易分类=退款」/ 微信「xxx-退款」/ 退款成功，统一计为 INCOME
     if "退款" in trade_text or "退款成功" in status_text:
         return Direction.INCOME
 
-    # 3. 支付宝交易关闭：从未扣款按中性（TRANSFER）；有真实退款对应时保留原支出
+    # 4. 支付宝交易关闭：从未扣款按中性（TRANSFER）；有真实退款对应时保留原支出
     if "交易关闭" in status_text:
         if "收入" in text or text in ("收",):
             return Direction.INCOME
@@ -274,7 +289,11 @@ def _parse_direction(
             return Direction.EXPENSE
         return Direction.TRANSFER
 
-    # 4. 收/支显式值
+    # 5. 预付金（购物金）充值：真实付款计支出（即使平台标为「/」或归入转账红包）
+    if is_prepaid:
+        return Direction.EXPENSE
+
+    # 6. 收/支显式值
     if "不计收支" in text:
         return Direction.TRANSFER
     if "收入" in text or text in ("收", "收入"):
@@ -282,12 +301,17 @@ def _parse_direction(
     if "支出" in text or text in ("支", "支出"):
         return Direction.EXPENSE
 
-    # 5. 收/支缺失或为「/」：按交易类型识别内部资金流动（D-01/D-02）
+    # 7. 收/支缺失或为「/」：先按交易类型识别内部资金流动（含零钱通等）
     if any(keyword in context for keyword in _TRANSFER_KEYWORDS):
         return Direction.TRANSFER
     if "退款" in context:
         return Direction.INCOME
-    return Direction.EXPENSE if amount_cents >= 0 else Direction.INCOME
+    # 8. 只有存在真实扣款证据时才计支出，无法判定时按中性处理，避免误计花费
+    if any(keyword in context for keyword in _REAL_PAYMENT_KEYWORDS) or any(
+        keyword in status_text for keyword in _REAL_PAYMENT_STATUS
+    ):
+        return Direction.EXPENSE
+    return Direction.TRANSFER
 
 
 def _merchant_matches(left: str, right: str) -> bool:
@@ -299,19 +323,26 @@ def _merchant_matches(left: str, right: str) -> bool:
 
 
 def _has_refund_match(record: dict, provisional: Sequence[tuple[dict, Direction]]) -> bool:
-    """判断关闭单是否存在金额/商户可对应的真实退款流水。"""
+    """判断关闭单是否存在真实退款流水。
+
+    优先按退款单号由原订单号派生的确定性关系匹配（不受金额、商户与时间窗口限制）；
+    未命中时再按金额 + 商户 + 不早于原单的时间兜底，时间窗口不再作为硬性门槛。
+    """
     amount = record["amount_cents"]
     merchant = record["merchant"]
     occurred_at = record["occurred_at"]
     for other, direction in provisional:
         if direction is not Direction.INCOME:
             continue
+        if other is record:
+            continue
+        if is_derived_refund_order_id(other["external_id"], record["external_id"]):
+            return True
         if other["amount_cents"] != amount:
             continue
         if not _merchant_matches(merchant, other["merchant"]):
             continue
-        delta = other["occurred_at"] - occurred_at
-        if timedelta(0) <= delta <= _REFUND_WINDOW:
+        if other["occurred_at"] - occurred_at >= timedelta(0):
             return True
     return False
 
@@ -454,6 +485,7 @@ def _parse_rows(
                 item["trade_type"],
                 item["description"],
                 item["status"],
+                merchant=item["merchant"],
             ),
         )
         for item in pending
@@ -467,6 +499,7 @@ def _parse_rows(
                 item["trade_type"],
                 item["description"],
                 item["status"],
+                merchant=item["merchant"],
                 has_refund=_has_refund_match(item, provisional),
             )
         parsed.append(

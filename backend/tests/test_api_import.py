@@ -166,3 +166,41 @@ def test_import_links_partial_refund_and_uses_gross_statistics(api_client):
     assert summary["excludedRefundCount"] == 1
     assert summary["excludedTransferCount"] == 1
     assert summary["netBalance"] == 6000
+
+
+def test_import_second_round_rules_end_to_end(api_client):
+    """零钱通划转、超窗口派生单号退款、预付金充退回与跨月退款关联。"""
+    content = (
+        "交易时间,交易类型,交易对方,商品,收/支,金额(元),交易状态,交易单号\n"
+        "2026-01-05 09:15:00,即时到账交易,淘宝,卫衣,支出,100.00,交易关闭,ORD-100\n"
+        "2026-03-20 09:15:00,退款,淘宝,卫衣退款,收入,100.00,退款成功,ORD-100-1\n"
+        "2026-02-10 09:15:00,转账红包,购物金,购物金充值,支出,50.00,交易成功,GIFT-1\n"
+        "2026-02-20 09:15:00,转账红包,购物金,购物金退回,不计收支,20.00,退款成功,GIFT-1-1\n"
+        "2026-02-15 09:15:00,零钱通转入,理财通,零钱通转入,/,200.00,支付成功,ZT-1\n"
+    ).encode()
+    response = upload(api_client, "second-round.csv", content)
+    assert response.status_code == 201, response.text
+    assert response.json()["created"] == 5
+
+    items = api_client.get(f"{BASE}/transactions").json()["items"]
+    by_external = {item["externalId"]: item for item in items}
+    assert by_external["ORD-100"]["direction"] == "EXPENSE"
+    assert by_external["ORD-100-1"]["direction"] == "INCOME"
+    assert by_external["GIFT-1"]["direction"] == "EXPENSE"
+    assert by_external["GIFT-1-1"]["direction"] == "INCOME"
+    assert by_external["ZT-1"]["direction"] == "TRANSFER"
+
+    assert by_external["ORD-100-1"]["refundOfTransactionId"] == by_external["ORD-100"]["id"]
+    assert by_external["GIFT-1-1"]["refundOfTransactionId"] == by_external["GIFT-1"]["id"]
+
+    january = api_client.get(f"{BASE}/stats/summary", params={"month": "2026-01"}).json()
+    assert january["totalExpense"] == 10000
+    assert january["totalIncome"] == 0
+    february = api_client.get(f"{BASE}/stats/summary", params={"month": "2026-02"}).json()
+    assert february["totalExpense"] == 5000
+    assert february["totalIncome"] == 2000
+    assert february["refundIncomeCount"] == 1
+    assert february["netBalance"] == 3000
+    march = api_client.get(f"{BASE}/stats/summary", params={"month": "2026-03"}).json()
+    assert march["totalIncome"] == 10000
+    assert march["refundIncomeCount"] == 1

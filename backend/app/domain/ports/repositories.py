@@ -63,6 +63,8 @@ class TransactionRepository(Protocol):
         self, start: datetime, end: datetime, *, include_deleted: bool = False
     ) -> list[Transaction]: ...
 
+    def list_all(self, *, include_deleted: bool = False) -> list[Transaction]: ...
+
     def list_in_ranges(
         self,
         ranges: Sequence[tuple[datetime, datetime]],

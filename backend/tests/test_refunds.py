@@ -15,11 +15,12 @@ def make(
     direction: Direction,
     days: float = 0,
     merchant: str = "星巴克",
+    external_id: str | None = None,
 ) -> Transaction:
     return Transaction(
         id=txn_id,
         source=Source.MANUAL,
-        external_id=f"T{txn_id}",
+        external_id=external_id or f"T{txn_id}",
         amount_cents=cents,
         direction=direction,
         occurred_at=BASE + timedelta(days=days),
@@ -35,10 +36,31 @@ def test_pairs_within_seven_days():
     assert linked_transaction_ids(pairs) == {1, 2}
 
 
-def test_no_pair_beyond_window():
+def test_pairs_beyond_window_as_fallback_without_hard_limit():
+    """时间窗口不再是硬性门槛：超过 7 天的同商户同金额退款仍可配对。"""
     expense = make(1, 3250, Direction.EXPENSE, days=0)
     refund = make(2, 3250, Direction.INCOME, days=8)
-    assert detect_refund_pairs([expense, refund]) == []
+    pairs = detect_refund_pairs([expense, refund])
+    assert [(p.original_id, p.refund_id) for p in pairs] == [(1, 2)]
+
+
+def test_derived_order_id_pairs_long_delayed_partial_refund():
+    """退款单号由原订单号派生时，跨月且商户不同、部分退款也能确定性配对。"""
+    expense = make(1, 10000, Direction.EXPENSE, days=0, merchant="淘宝", external_id="ORD-1001")
+    refund = make(
+        2, 4000, Direction.INCOME, days=45, merchant="退款到账", external_id="ORD-1001-1"
+    )
+    pairs = detect_refund_pairs([expense, refund])
+    assert [(p.original_id, p.refund_id) for p in pairs] == [(1, 2)]
+
+
+def test_derived_order_id_prefers_longest_original_prefix():
+    """前缀嵌套时优先匹配更长的原订单号。"""
+    short = make(1, 10000, Direction.EXPENSE, days=0, external_id="ORD-1")
+    long = make(2, 10000, Direction.EXPENSE, days=0, external_id="ORD-10")
+    refund = make(3, 10000, Direction.INCOME, days=30, external_id="ORD-10_1")
+    pairs = detect_refund_pairs([short, long, refund])
+    assert [(p.original_id, p.refund_id) for p in pairs] == [(2, 3)]
 
 
 def test_refund_before_expense_is_not_paired():
