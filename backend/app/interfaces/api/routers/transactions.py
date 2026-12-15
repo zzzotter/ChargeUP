@@ -18,6 +18,8 @@ from app.interfaces.api.deps import Container, get_container
 from app.interfaces.api.schemas import (
     BatchClassifyRead,
     BatchClassifyRequest,
+    BatchSoftDeleteRead,
+    BatchSoftDeleteRequest,
     DuplicateProbeList,
     Page,
     ReclassifyRequest,
@@ -94,6 +96,21 @@ def batch_classify(
         rule_keyword=payload.create_rule.keyword if payload.create_rule else None,
     )
     return batch_result_to_read(container.transactions.batch_classify(command))
+
+
+@router.post(
+    "/batch-soft-delete",
+    response_model=BatchSoftDeleteRead,
+    summary="批量软删除（移入回收）",
+    description="逐条写 deletedAt，语义与单条软删除一致；不存在或已删除的 id 不计入返回值，不做物理删除。",
+)
+def batch_soft_delete(
+    payload: BatchSoftDeleteRequest,
+    container: Container = Depends(get_container),
+) -> BatchSoftDeleteRead:
+    return BatchSoftDeleteRead(
+        deleted=container.transactions.batch_soft_delete(tuple(payload.ids))
+    )
 
 
 @router.post("/reclassify", response_model=ReclassifyResultRead, summary="重跑分类规则")

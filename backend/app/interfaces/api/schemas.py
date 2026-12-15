@@ -139,6 +139,18 @@ class BatchClassifyRequest(ApiModel):
     create_rule: BatchRuleInput | None = None
 
 
+class BatchSoftDeleteRequest(ApiModel):
+    """§5.1：批量软删除的请求体，一次最多 500 条。"""
+
+    ids: list[int] = Field(min_length=1, max_length=500)
+
+
+class BatchSoftDeleteRead(ApiModel):
+    """§5.1：实际写入 deletedAt 的条数；不存在或已删除的 id 不计入。"""
+
+    deleted: int
+
+
 class BatchFailureRead(ApiModel):
     id: str
     reason: str

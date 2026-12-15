@@ -252,6 +252,33 @@ class TransactionService:
         notify_periods(self._on_change, [saved.occurred_at], self._tz)
         return saved
 
+    def batch_soft_delete(self, transaction_ids: Sequence[int]) -> int:
+        """批量软删除（BE-03）：逐条写 deleted_at，语义与单条软删除一致。
+
+        不存在或已删除的 id 直接跳过，不计入返回值；不执行任何物理删除。
+        """
+        ids = tuple(dict.fromkeys(transaction_ids))
+        if not ids:
+            raise ValidationError("ids 不能为空")
+
+        moments: list = []
+        deleted = 0
+        with self._uow_factory() as uow:
+            for transaction_id in ids:
+                transaction = uow.transactions.get(transaction_id)
+                if transaction is None or transaction.is_deleted:
+                    continue
+                transaction.soft_delete(self._clock.now())
+                transaction.updated_at = transaction.deleted_at
+                uow.transactions.update(transaction)
+                moments.append(transaction.occurred_at)
+                deleted += 1
+            uow.commit()
+
+        if moments:
+            notify_periods(self._on_change, moments, self._tz)
+        return deleted
+
     def batch_classify(self, command: BatchClassifyCommand) -> BatchClassifyResult:
         """批量归类；可选同时沉淀一条用户关键词规则（规则冲突时 409）。"""
         ids = tuple(dict.fromkeys(command.transaction_ids))

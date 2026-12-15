@@ -351,6 +351,21 @@ export function softDeleteTransaction(id: string): void {
   tx.updatedAt = tx.deletedAt;
 }
 
+/** 批量软删除（BE-03 / §5.1）：语义与单条一致，不存在或已删除的 id 不计入。 */
+export function softDeleteTransactions(ids: string[]): { deleted: number } {
+  const unique = [...new Set(ids)];
+  const now = new Date().toISOString();
+  let deleted = 0;
+  for (const id of unique) {
+    const tx = DB.find((item) => item.id === id && !item.deletedAt);
+    if (!tx) continue;
+    tx.deletedAt = now;
+    tx.updatedAt = now;
+    deleted += 1;
+  }
+  return { deleted };
+}
+
 /* ------------------------------------------------------------------ 分类 */
 
 export function listCategories(type?: CategoryType | null): CategoryWithCount[] {

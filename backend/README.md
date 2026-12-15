@@ -119,6 +119,7 @@ P2 状态机/一次性延期/相似度/无密钥降级。
 | POST | `/transactions/{id}/restore` | 从回收恢复 |
 | GET | `/transactions/inbox` | 待分类收件箱（不含转账） |
 | POST | `/transactions/batch-classify` | 批量归类，可 `createRule.keyword` 同时沉淀用户规则 |
+| POST | `/transactions/batch-soft-delete` | 批量软删除（§5.1）：`{ids}` → `{deleted}`，不存在/已删除的 id 不计入，不做物理删除 |
 | POST | `/transactions/reclassify` | （扩展）重跑分类规则，单次最多 500 条 |
 | POST | `/transactions/duplicates/check` | （扩展）同日同额弱指纹查重，`confidence` HIGH/LOW |
 | GET/POST | `/categories` | 分类列表（含 `source/ruleCount`）/ 新建（name,type,color） |

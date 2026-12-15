@@ -4,6 +4,7 @@ import type {
   BackendErrorDetails,
   BatchClassifyInput,
   BatchClassifyResult,
+  BatchSoftDeleteResult,
   Budget,
   CategoryRule,
   CategorySlice,
@@ -276,6 +277,17 @@ export function updateTransaction(id: string, patch: TransactionPatch): Promise<
 /** 软删除：后端只写 deleted_at */
 export function deleteTransaction(id: string): Promise<void> {
   return request<void>(`/transactions/${id}`, { method: "DELETE" });
+}
+
+/**
+ * 批量软删除（BE-03 / §5.1）：一次请求把多条记录移入回收，语义与单条软删除一致。
+ * 不物理删除；不存在或已删除的 id 不计入返回的 deleted，前端据此提示跳过条数。
+ */
+export function batchSoftDelete(ids: string[]): Promise<BatchSoftDeleteResult> {
+  return request<BatchSoftDeleteResult>("/transactions/batch-soft-delete", {
+    method: "POST",
+    body: JSON.stringify({ ids }),
+  });
 }
 
 /* -------------------------------------------------------------- 分类与规则 */

@@ -57,6 +57,40 @@ def test_restore(api_client):
     assert api_client.get(f"{BASE}/transactions").json()["total"] == 1
 
 
+def test_batch_soft_delete(api_client):
+    created = [create(api_client) for _ in range(3)]
+    ids = [item["id"] for item in created]
+
+    response = api_client.post(
+        f"{BASE}/transactions/batch-soft-delete",
+        json={"ids": ids[:2] + ["999999"]},
+    )
+    assert response.status_code == 200
+    # 不存在的 id 不计入处理数
+    assert response.json() == {"deleted": 2}
+    assert api_client.get(f"{BASE}/transactions").json()["total"] == 1
+
+    # 已删除的 id 重复提交：不再计数，也没有物理删除
+    again = api_client.post(f"{BASE}/transactions/batch-soft-delete", json={"ids": ids[:2]})
+    assert again.json() == {"deleted": 0}
+
+    # 回收站可恢复（BE-03 要求保留恢复能力）
+    restored = api_client.post(f"{BASE}/transactions/{ids[0]}/restore")
+    assert restored.status_code == 200
+    assert api_client.get(f"{BASE}/transactions").json()["total"] == 2
+
+    # 仍是软删除：includeDeleted 能查到 deletedAt
+    detail = api_client.get(
+        f"{BASE}/transactions/{ids[1]}", params={"includeDeleted": True}
+    )
+    assert detail.json()["deletedAt"] is not None
+
+
+def test_batch_soft_delete_rejects_empty_ids(api_client):
+    response = api_client.post(f"{BASE}/transactions/batch-soft-delete", json={"ids": []})
+    assert response.status_code == 422
+
+
 def test_soft_deleted_excluded_from_statistics(api_client):
     created = create(api_client)
     before = api_client.get(f"{BASE}/stats/summary", params={"month": "2026-11"}).json()

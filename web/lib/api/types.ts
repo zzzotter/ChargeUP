@@ -186,6 +186,12 @@ export type BatchClassifyResult = {
   ruleCreated?: boolean;
 };
 
+/** POST /transactions/batch-soft-delete 的返回（§5.1） */
+export type BatchSoftDeleteResult = {
+  /** 实际写入 deletedAt 的条数；不存在或已删除的 id 不计入 */
+  deleted: number;
+};
+
 /** 规范化后的单字段错误（两端统一） */
 export type FieldError = {
   field: string;

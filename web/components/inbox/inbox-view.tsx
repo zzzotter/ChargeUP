@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, RefreshCw, Undo2, X } from "lucide-react";
+import { Check, RefreshCw, Trash2, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useInboxCount } from "@/components/inbox-count";
@@ -19,6 +19,7 @@ import {
 } from "@/components/ui";
 import {
   ApiError,
+  batchSoftDelete,
   batchClassify,
   listCategories,
   listInbox,
@@ -39,7 +40,8 @@ import {
 
 type Status = "loading" | "ready" | "error";
 type NoticeTone = "ok" | "warn" | "err";
-type Notice = { tone: NoticeTone; text: string } | null;
+/** undo=true 表示这条提示来自一次归类，可以就地撤销（FE-01） */
+type Notice = { tone: NoticeTone; text: string; undo?: boolean } | null;
 
 /** 最近一次归类的「id 集合 + 原状态」，供「撤销上一步」回退（FE-01） */
 type LastClassify = {
@@ -72,6 +74,8 @@ export function InboxView() {
   const [keyword, setKeyword] = useState("");
   const [busy, setBusy] = useState(false);
   const [undoBusy, setUndoBusy] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
   const [lastClassify, setLastClassify] = useState<LastClassify | null>(null);
 
@@ -118,6 +122,12 @@ export function InboxView() {
   const singleId = singleChecked?.id ?? null;
   const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const selectedAmount = sumSelectedAmount(items, checkedOnPage);
+  /** 勾选集合签名：选择一变就收起「删除」二次确认，避免误删 */
+  const selectionKey = checkedOnPage.join(",");
+
+  useEffect(() => {
+    setConfirmDelete(false);
+  }, [selectionKey]);
 
   /** 勾选记录的方向集合：一致时只给同类分类，避免逐条被判「方向不一致」 */
   const directions = useMemo(
@@ -174,6 +184,7 @@ export function InboxView() {
       setNotice({
         tone: skipped > 0 ? "warn" : "ok",
         text: `已归入「${label}」共 ${result.updated} 笔${extras.length > 0 ? `，${extras.join("，")}` : ""}`,
+        undo: true,
       });
       setLastClassify({ entries, categoryName: label, keyword: useRule ? keyword.trim() : null });
       refreshBadge();
@@ -206,6 +217,7 @@ export function InboxView() {
         setNotice({
           tone: "warn",
           text: `已撤销 ${result.reverted} 笔，另有 ${result.failed} 笔未恢复（记录可能已被改动），可重试${keptRule}`,
+          undo: true,
         });
       } else {
         setNotice({
@@ -220,6 +232,37 @@ export function InboxView() {
       setNotice({ tone: "err", text: "撤销失败，请刷新后重试" });
     } finally {
       setUndoBusy(false);
+    }
+  }
+
+  /** 删除所选（FE-03）：批量软删除，移入回收而不是物理删除 */
+  async function deleteSelected() {
+    const ids = checkedOnPage;
+    if (ids.length === 0 || deleting) return;
+    setDeleting(true);
+    setNotice(null);
+    try {
+      const result = await batchSoftDelete(ids);
+      // 已删除的记录不能再参与「撤销上一步归类」，否则回退会命中 404
+      setLastClassify((prev) => {
+        if (!prev) return prev;
+        const rest = prev.entries.filter((entry) => !ids.includes(entry.id));
+        return rest.length > 0 ? { ...prev, entries: rest } : null;
+      });
+      setConfirmDelete(false);
+      const skipped = Math.max(0, ids.length - result.deleted);
+      setNotice({
+        tone: skipped > 0 ? "warn" : "ok",
+        text: `已删除 ${result.deleted} 笔，均移入回收（未物理删除）${
+          skipped > 0 ? `；${skipped} 笔已不存在或已删除，已跳过` : ""
+        }`,
+      });
+      refreshBadge();
+      await load(page, true);
+    } catch (err) {
+      setNotice({ tone: "err", text: err instanceof ApiError ? err.message : "删除失败，请重试" });
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -254,7 +297,7 @@ export function InboxView() {
         >
           <span>{notice.text}</span>
           <span className="flex items-center gap-1.5">
-            {lastClassify && notice.tone !== "err" ? (
+            {lastClassify && notice.undo ? (
               <Button
                 variant="tiny"
                 onClick={() => void undo()}
@@ -427,13 +470,50 @@ export function InboxView() {
               <span className="nums">
                 已勾选 {checkedOnPage.length} 笔 · 合计 {formatCents(selectedAmount)}
               </span>
-              <button
-                type="button"
-                onClick={() => setChecked([])}
-                className="text-ink-3 underline decoration-dotted underline-offset-2 hover:text-ink-2"
-              >
-                清空选择
-              </button>
+              <span className="flex flex-wrap items-center gap-2">
+                {confirmDelete ? (
+                  <>
+                    <span className="text-alert-ink">
+                      删除这 {checkedOnPage.length} 笔？移入回收
+                    </span>
+                    <Button
+                      variant="tiny"
+                      onClick={() => void deleteSelected()}
+                      className={cx(
+                        "border-alert-100 bg-alert-50 font-semibold text-alert-ink",
+                        deleting && "pointer-events-none opacity-60",
+                      )}
+                    >
+                      {deleting ? "删除中…" : "确认删除"}
+                    </Button>
+                    <Button
+                      variant="tiny"
+                      onClick={() => setConfirmDelete(false)}
+                      className={cx(deleting && "pointer-events-none opacity-60")}
+                    >
+                      取消
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button
+                      variant="tiny"
+                      onClick={() => setConfirmDelete(true)}
+                      className={cx(deleting && "pointer-events-none opacity-60")}
+                    >
+                      <Trash2 size={10} />
+                      删除所选
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={() => setChecked([])}
+                      className="text-ink-3 underline decoration-dotted underline-offset-2 hover:text-ink-2"
+                    >
+                      清空选择
+                    </button>
+                  </>
+                )}
+              </span>
             </div>
           ) : null}
 
