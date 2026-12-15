@@ -56,6 +56,7 @@ export function TransactionDetail({ id }: { id: string }) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [unmarking, setUnmarking] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
 
@@ -135,6 +136,23 @@ export function TransactionDetail({ id }: { id: string }) {
       }
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleClearDuplicate() {
+    if (!tx) return;
+    setUnmarking(true);
+    setNotice(null);
+    try {
+      const updated = await updateTransaction(tx.id, { isDuplicate: false });
+      setTx(updated);
+      hydrate(updated);
+      setNotice({ tone: "ok", text: "已取消疑似重复标记，账本与统计已同步" });
+      refreshBadge();
+    } catch (error) {
+      setNotice({ tone: "err", text: error instanceof ApiError ? error.message : "取消标记失败" });
+    } finally {
+      setUnmarking(false);
     }
   }
 
@@ -446,10 +464,21 @@ export function TransactionDetail({ id }: { id: string }) {
           </Card>
 
           {tx.status === "duplicate" ? (
-            <p className="flex items-start gap-1.5 rounded-sm border border-warn-100 bg-warn-50 px-3 py-2 text-[9.5px] leading-relaxed text-warn-ink">
-              <TriangleAlert size={11} className="mt-0.5 shrink-0" />
-              该记录被标记为疑似重复（同日同额同商户），请核对后再决定保留或删除。
-            </p>
+            <div className="flex flex-col gap-1.5 rounded-sm border border-warn-100 bg-warn-50 px-3 py-2 text-[9.5px] leading-relaxed text-warn-ink">
+              <p className="flex items-start gap-1.5">
+                <TriangleAlert size={11} className="mt-0.5 shrink-0" />
+                该记录被标记为疑似重复（同日同额同商户），请核对后再决定保留或删除。
+              </p>
+              <div>
+                <Button
+                  variant="tiny"
+                  onClick={() => void handleClearDuplicate()}
+                  className={cx(unmarking && "pointer-events-none opacity-50")}
+                >
+                  {unmarking ? "处理中…" : "取消标记"}
+                </Button>
+              </div>
+            </div>
           ) : null}
         </div>
       </div>

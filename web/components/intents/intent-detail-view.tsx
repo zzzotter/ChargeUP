@@ -461,7 +461,7 @@ export function IntentDetailView({ id }: { id: string }) {
                   </div>
                 </>
               ) : null}
-              {intent.link ? (
+              {intent.link && /^https?:\/\//i.test(intent.link) ? (
                 <>
                   <Divider className="my-1" />
                   <a

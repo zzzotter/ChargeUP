@@ -74,6 +74,24 @@ def test_broken_rows_are_rejected_without_crashing():
     assert all("42000000000000000002" not in issue.raw for issue in result.issues)
 
 
+def test_out_of_range_years_are_rejected_as_invalid_time():
+    content = (
+        "交易时间,金额(元),交易单号\n"
+        "1900-01-01 10:00:00,12.00,OLD-001\n"
+        "2099-01-01 10:00:00,13.00,FUTURE-001\n"
+        "2026-11-02 09:15:00,32.50,OK-001\n"
+    ).encode()
+    result = parse_csv(content, tzinfo=TZ)
+
+    assert [row.external_id for row in result.rows] == ["OK-001"]
+    assert result.rejected_total == 2
+    assert [issue.status for issue in result.issues] == [
+        ImportRowStatus.INVALID_TIME,
+        ImportRowStatus.INVALID_TIME,
+    ]
+    assert all("合理范围" in issue.detail for issue in result.issues)
+
+
 def test_missing_header():
     result = parse_csv("随便写点什么\n1,2\n".encode(), tzinfo=TZ)
     assert result.rows == ()
@@ -223,3 +241,61 @@ def test_skipped_header_rows_counts_leading_explanations():
     """D-09：表头前的说明行计入 skippedHeaderRows（支付宝样本为 23 行）。"""
     result = parse_csv(ALIPAY_CSV.read_bytes(), tzinfo=TZ)
     assert result.skipped_lines == 23
+
+
+# ------------------------------------------------------- BE-01 状态与关闭单
+
+
+def test_alipay_closed_orders_and_refund_status():
+    content = (
+        "交易时间,交易类型,交易对方,商品,收/支,金额(元),交易状态,交易单号\n"
+        "2026-11-02 09:15:00,即时到账交易,淘宝,卫衣,支出,199.00,交易成功,A1\n"
+        "2026-11-03 09:15:00,即时到账交易,淘宝,半退款,支出,50.00,交易关闭,A2\n"
+        "2026-11-04 09:15:00,即时到账交易,淘宝,全额退,支出,80.00,交易关闭,A3\n"
+        "2026-11-05 09:15:00,即时到账交易,淘宝,全额退款,收入,80.00,退款成功,A4\n"
+        "2026-11-06 09:15:00,转账红包,张三,红包退回,不计收支,20.00,退款成功,A5\n"
+        "2026-11-07 09:15:00,信用还款,信用卡,还款,不计收支,500.00,交易成功,A6\n"
+    ).encode()
+    result = parse_csv(content, tzinfo=TZ)
+    assert result.issues == ()
+    # 未扣款的关闭单不计支出；有真实退款的关闭单保留原支出；退款计收入；红包退回/信用还款按转账
+    assert [row.direction for row in result.rows] == [
+        Direction.EXPENSE,
+        Direction.TRANSFER,
+        Direction.EXPENSE,
+        Direction.INCOME,
+        Direction.TRANSFER,
+        Direction.TRANSFER,
+    ]
+    assert result.rows[1].status == "交易关闭"
+    assert result.rows[3].status == "退款成功"
+
+
+def test_alipay_trade_category_refund_is_income():
+    content = (
+        "交易时间,交易分类,交易对方,商品,收/支,金额(元),交易状态,交易单号\n"
+        "2026-11-02 09:15:00,退款,星巴克,拿铁退款,不计收支,32.50,退款成功,R1\n"
+        "2026-11-03 09:15:00,即时到账交易,淘宝,未扣款,不计收支,18.00,交易关闭,R2\n"
+    ).encode()
+    result = parse_csv(content, tzinfo=TZ)
+    assert [row.direction for row in result.rows] == [Direction.INCOME, Direction.TRANSFER]
+
+
+def test_wechat_refund_status_keeps_original_expense_and_marks_refund_income():
+    content = (
+        "交易时间,交易类型,交易对方,商品,收/支,金额(元),当前状态,交易单号\n"
+        "2026-11-02 09:15:00,商户消费,星巴克,拿铁,支出,32.50,已全额退款,W1\n"
+        "2026-11-03 09:15:00,商户消费-退款,星巴克,拿铁退款,收入,32.50,已全额退款,W2\n"
+    ).encode()
+    result = parse_csv(content, tzinfo=TZ)
+    assert [row.direction for row in result.rows] == [Direction.EXPENSE, Direction.INCOME]
+    assert [row.status for row in result.rows] == ["已全额退款", "已全额退款"]
+
+
+def test_external_id_strips_trailing_whitespace_and_tab():
+    content = (
+        "交易时间,金额(元),交易单号\n"
+        '2026-11-02 09:15:00,32.50,"T-TAB\t "\n'
+    ).encode()
+    result = parse_csv(content, tzinfo=TZ)
+    assert result.rows[0].external_id == "T-TAB"

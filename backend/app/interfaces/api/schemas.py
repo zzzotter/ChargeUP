@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from datetime import datetime, tzinfo
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.alias_generators import to_camel
@@ -27,7 +28,14 @@ from app.application.dto import (
     StatsSummaryData,
     WardrobeItemView,
 )
-from app.domain.entities import Budget, BudgetEvent, CategoryRule, ImportRecord, Transaction
+from app.domain.entities import (
+    Budget,
+    BudgetEvent,
+    CategoryRule,
+    ImportRecord,
+    Transaction,
+    validate_http_link,
+)
 from app.domain.enums import (
     AlertLevel,
     CategorySource,
@@ -37,11 +45,46 @@ from app.domain.enums import (
     Persona,
     Source,
 )
+from app.domain.errors import ValidationError as DomainValidationError
 from app.domain.money import MAX_AMOUNT_CENTS
+from app.domain.time import validate_transaction_time
 
 
 class ApiModel(BaseModel):
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+    model_config = ConfigDict(
+        alias_generator=to_camel,
+        populate_by_name=True,
+        extra="forbid",
+    )
+
+
+# --------------------------------------------------------------------- 校验工具
+
+def _validate_occurred_at(value: datetime) -> datetime:
+    """记账时间必须带时区，且限制在 2000 年至今后一年内（复用领域层校验）。"""
+    return validate_transaction_time(value)
+
+
+def _validate_image_url(value: str | None) -> str | None:
+    """图片地址仅允许站内 /uploads/ 相对路径或 https:// 地址。"""
+    if value is None:
+        return None
+    candidate = value.strip()
+    if not candidate:
+        return None
+    if candidate.startswith("/uploads/"):
+        if (
+            ".." in candidate
+            or "\\" in candidate
+            or any(ord(char) < 32 or ord(char) == 127 for char in candidate)
+        ):
+            raise ValueError("图片地址路径不合法")
+        return candidate
+    if candidate.startswith("https://"):
+        parsed = urlsplit(candidate)
+        if parsed.scheme == "https" and parsed.hostname:
+            return candidate
+    raise ValueError("图片地址仅支持站内 /uploads/ 相对路径或 https:// 链接")
 
 
 # --------------------------------------------------------------------- 通用
@@ -85,6 +128,11 @@ class TransactionInput(ApiModel):
             raise ValueError("商户名称不能为空")
         return normalized
 
+    @field_validator("occurred_at")
+    @classmethod
+    def _occurred_at_in_range(cls, value: datetime) -> datetime:
+        return _validate_occurred_at(value)
+
 
 class TransactionUpdateRequest(ApiModel):
     merchant: str | None = Field(default=None, max_length=255)
@@ -97,6 +145,24 @@ class TransactionUpdateRequest(ApiModel):
     )
     clear_category: bool = False
     recategorize: bool = False
+    is_duplicate: bool | None = Field(
+        default=None, description="显式传 true/false 可标记或取消疑似重复"
+    )
+
+    @field_validator("merchant")
+    @classmethod
+    def _merchant_not_blank(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("商户名称不能为空")
+        return normalized
+
+    @field_validator("occurred_at")
+    @classmethod
+    def _occurred_at_in_range(cls, value: datetime | None) -> datetime | None:
+        return _validate_occurred_at(value) if value is not None else None
 
     @property
     def clears_category(self) -> bool:
@@ -164,6 +230,14 @@ class BatchClassifyRead(ApiModel):
     rule: RuleRead | None = None
 
 
+class BatchSoftDeleteRequest(ApiModel):
+    ids: list[int] = Field(min_length=1, max_length=500)
+
+
+class BatchSoftDeleteRead(ApiModel):
+    deleted: int
+
+
 class ScreenshotRowInput(ApiModel):
     client_id: str | None = None
     merchant: str = Field(default="", max_length=255)
@@ -172,6 +246,11 @@ class ScreenshotRowInput(ApiModel):
     occurred_at: datetime
     category_id: int | None = None
     note: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("occurred_at")
+    @classmethod
+    def _occurred_at_in_range(cls, value: datetime) -> datetime:
+        return _validate_occurred_at(value)
 
 
 class ScreenshotCandidatesRequest(ApiModel):
@@ -195,6 +274,11 @@ class DuplicateProbeRequest(ApiModel):
     merchant: str = Field(default="", max_length=255)
     amount: int = Field(strict=True, gt=0, le=MAX_AMOUNT_CENTS)
     occurred_at: datetime
+
+    @field_validator("occurred_at")
+    @classmethod
+    def _occurred_at_in_range(cls, value: datetime) -> datetime:
+        return _validate_occurred_at(value)
 
 
 class DuplicateProbeList(ApiModel):
@@ -350,6 +434,8 @@ class StatsSummaryRead(ApiModel):
     total_income: int
     # 总额法（BE-07）：计入总收入那部分退款的笔数，不再有「被剔除的退款」
     refund_income_count: int
+    # 过渡别名：与 refund_income_count 同值，待前端切换完成后移除
+    excluded_refund_count: int
     excluded_transfer_count: int
     uncategorized_count: int
     # 净结余 = 总支出 − 总收入（整数分，可能为负表示净赚）
@@ -385,9 +471,10 @@ class BudgetUpsertRequest(ApiModel):
 
 class BudgetRead(ApiModel):
     month: str
-    amount: int
+    amount: int | None
     warn_threshold: float
     alert_threshold: float
+    configured: bool
 
 
 class AlertEventRead(ApiModel):
@@ -429,11 +516,17 @@ class SettingsRead(ApiModel):
     billing_cycle_start_day: int
 
 
+class SettingsUpdateRead(SettingsRead):
+    """PATCH /settings 响应：修改账期起始日时附带历史数据影响提示。"""
+
+    billing_cycle_notice: str | None = None
+
+
 class SettingsUpdateRequest(ApiModel):
     hourly_rate: int | None = Field(default=None, strict=True, ge=0, le=MAX_AMOUNT_CENTS)
     persona: Persona | None = None
     modules: ModulesUpdate | None = None
-    billing_cycle_start_day: int | None = Field(default=None, ge=1, le=28)
+    billing_cycle_start_day: int | None = Field(default=None, strict=True, ge=1, le=28)
 
     @property
     def sets_hourly_rate(self) -> bool:
@@ -459,6 +552,21 @@ class WardrobeItemCreateRequest(ApiModel):
     image_hash: str | None = Field(default=None, max_length=128)
     image_url: str | None = Field(default=None, max_length=1024)
 
+    @field_validator("image_url")
+    @classmethod
+    def _check_image_url(cls, value: str | None) -> str | None:
+        return _validate_image_url(value)
+
+    @field_validator("purchased_at")
+    @classmethod
+    def _purchased_at_in_range(cls, value: datetime) -> datetime:
+        return _validate_occurred_at(value)
+
+    @field_validator("first_worn_at")
+    @classmethod
+    def _first_worn_at_in_range(cls, value: datetime | None) -> datetime | None:
+        return _validate_occurred_at(value) if value is not None else None
+
 
 class WardrobeItemUpdateRequest(ApiModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
@@ -470,6 +578,21 @@ class WardrobeItemUpdateRequest(ApiModel):
     clear_first_worn: bool = False
     image_hash: str | None = Field(default=None, max_length=128)
     image_url: str | None = Field(default=None, max_length=1024)
+
+    @field_validator("image_url")
+    @classmethod
+    def _check_image_url(cls, value: str | None) -> str | None:
+        return _validate_image_url(value)
+
+    @field_validator("purchased_at")
+    @classmethod
+    def _purchased_at_in_range(cls, value: datetime | None) -> datetime | None:
+        return _validate_occurred_at(value) if value is not None else None
+
+    @field_validator("first_worn_at")
+    @classmethod
+    def _first_worn_at_in_range(cls, value: datetime | None) -> datetime | None:
+        return _validate_occurred_at(value) if value is not None else None
 
     @property
     def clears_category(self) -> bool:
@@ -498,11 +621,14 @@ class WardrobeTimelineRead(ApiModel):
     label: str
 
 
-class WardrobeImageRead(ApiModel):
+class WardrobeImageUploadRead(ApiModel):
     """§5.2：图片上传结果，地址可直接用于 <img src>。"""
 
     image_url: str
     image_hash: str
+
+
+WardrobeImageRead = WardrobeImageUploadRead
 
 
 class WardrobeItemRead(ApiModel):
@@ -529,6 +655,19 @@ class PurchaseIntentCreateRequest(ApiModel):
     image_url: str | None = Field(default=None, max_length=1024)
     link: str | None = Field(default=None, max_length=1024)
     reason: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("image_url")
+    @classmethod
+    def _check_image_url(cls, value: str | None) -> str | None:
+        return _validate_image_url(value)
+
+    @field_validator("link")
+    @classmethod
+    def _check_link(cls, value: str | None) -> str | None:
+        try:
+            return validate_http_link(value)
+        except DomainValidationError as exc:
+            raise ValueError(exc.message) from exc
 
 
 class PurchaseIntentRead(ApiModel):
@@ -558,6 +697,7 @@ class PersuasionRequest(ApiModel):
 
 class PersuasionRead(ApiModel):
     text: str
+    persona: Persona
     degraded: bool
     work_hours: float | None
 
@@ -599,9 +739,11 @@ def category_tone(category) -> str:
 
 
 def transaction_status(transaction: Transaction) -> str:
-    """派生前端展示状态；后端未持久化 duplicate 标记。"""
+    """派生前端展示状态：退款 > 疑似重复 > 未分类 > 已分类。"""
     if transaction.refund_of_transaction_id is not None:
         return "refund"
+    if transaction.is_duplicate:
+        return "duplicate"
     if transaction.category_id is None:
         return "uncategorized"
     return "classified"
@@ -731,6 +873,7 @@ def stats_summary_to_read(data: StatsSummaryData) -> StatsSummaryRead:
         total_expense=data.total_expense_cents,
         total_income=data.total_income_cents,
         refund_income_count=data.refund_income_count,
+        excluded_refund_count=data.refund_income_count,
         excluded_transfer_count=data.excluded_transfer_count,
         uncategorized_count=data.uncategorized_count,
         net_balance=data.net_balance_cents,
@@ -745,6 +888,7 @@ def budget_to_read(budget: Budget) -> BudgetRead:
         amount=budget.amount_cents,
         warn_threshold=round(budget.warn_bps / 10000, 4),
         alert_threshold=round(budget.alert_bps / 10000, 4),
+        configured=True,
     )
 
 
@@ -815,6 +959,7 @@ def similar_item_to_read(view: SimilarItemView, tz: tzinfo) -> SimilarItemRead:
 def persuasion_to_read(result: PersuasionResult) -> PersuasionRead:
     return PersuasionRead(
         text=result.text,
+        persona=result.persona,
         degraded=result.degraded,
         work_hours=result.work_hours,
     )

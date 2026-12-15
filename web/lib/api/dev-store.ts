@@ -202,8 +202,8 @@ export function queryTransactions(query: TxQuery): TxPage {
 }
 
 /**
- * 某月支出的统一口径：只算 EXPENSE，剔除转账，扣回已关联的退款（§F-P0-03）。
- * 趋势图、分类分布、本月概览都复用它，保证三处数字一致。
+ * 某月支出的统一口径（总额法）：只算 EXPENSE，转账不计收支；
+ * 退款计入收入、原支出保留，不再从支出中扣回。趋势图、分类分布、本月概览都复用它。
  */
 function monthExpense(month: string): number {
   // 总额法（BE-07）：支出全额计入，退款不再从支出里扣
@@ -230,30 +230,37 @@ export function summarizeMonth(month: string): MonthSummary {
   const rows = DB.filter(
     (tx) => !tx.deletedAt && (!month || periodOf(tx.occurredAt, startDay) === month),
   );
-  const summary = rows.reduce<Omit<MonthSummary, "totalExpense" | "excludedTransferCount" | "refundIncomeCount" | "netBalance">>(
-    (acc, tx) => {
-      if (tx.direction === "INCOME") {
-        // 总额法：收入全额计入，含真实退款
-        acc.totalIncome += tx.amount;
+  let totalIncome = 0;
+  let uncategorized = 0;
+  let duplicate = 0;
+  let refundIncomeCount = 0;
+  let excludedTransferCount = 0;
+  for (const tx of rows) {
+    if (tx.direction === "INCOME") {
+      // 总额法：真实退款同样计入总收入
+      totalIncome += tx.amount;
+      if (
+        tx.refundOfTransactionId &&
+        DB.some((item) => item.id === tx.refundOfTransactionId && !item.deletedAt)
+      ) {
+        refundIncomeCount += 1;
       }
-      if (tx.categoryId === null && tx.direction !== "TRANSFER") acc.uncategorized += 1;
-      if (tx.status === "duplicate") acc.duplicate += 1;
-      return acc;
-    },
-    { totalIncome: 0, uncategorized: 0, duplicate: 0 },
-  );
+    }
+    if (tx.categoryId === null && tx.direction !== "TRANSFER") uncategorized += 1;
+    if (tx.status === "duplicate") duplicate += 1;
+    if (tx.direction === "TRANSFER") excludedTransferCount += 1;
+  }
 
   const totalExpense = monthExpense(month);
   return {
-    ...summary,
     totalExpense,
-    excludedTransferCount: rows.filter((tx) => tx.direction === "TRANSFER").length,
-    refundIncomeCount: rows.filter((tx) => {
-      if (tx.direction !== "INCOME" || !tx.refundOfTransactionId) return false;
-      return DB.some((item) => item.id === tx.refundOfTransactionId && !item.deletedAt);
-    }).length,
-    // 净结余 = 总支出 − 总收入（§2.2：用户实际承担的花费）
-    netBalance: totalExpense - summary.totalIncome,
+    totalIncome,
+    netBalance: totalExpense - totalIncome,
+    uncategorized,
+    duplicate,
+    excludedTransferCount,
+    refundIncomeCount,
+    excludedRefundCount: refundIncomeCount,
   };
 }
 
@@ -291,6 +298,20 @@ export function categoryBreakdown(month: string): CategorySlice[] {
 }
 
 export function insertTransaction(input: NewTransactionInput): Transaction {
+  if (input.categoryId !== null) {
+    const category = categoryOf(input.categoryId);
+    if (!category) {
+      throw new StoreError(422, "VALIDATION_ERROR", "字段校验失败", [
+        { field: "categoryId", reason: "分类不存在" },
+      ]);
+    }
+    // 对齐后端：停用分类不再用于新的归类（FE-02）
+    if (!category.isActive) {
+      throw new StoreError(422, "VALIDATION_ERROR", "字段校验失败", [
+        { field: "categoryId", reason: `分类「${category.name}」已停用，不能用于新的归类` },
+      ]);
+    }
+  }
   const created: Transaction = {
     id: `m${Date.now()}`,
     occurredAt: input.occurredAt,
@@ -336,8 +357,15 @@ export function updateTransaction(id: string, patch: TransactionPatch): Transact
     details.push({ field: "occurredAt", reason: "需为带时区的 ISO 8601 时间" });
   }
   if (patch.categoryId !== undefined && patch.categoryId !== null) {
-    if (!CATEGORIES.some((item) => item.id === patch.categoryId)) {
+    const category = categoryOf(patch.categoryId);
+    if (!category) {
       details.push({ field: "categoryId", reason: "分类不存在" });
+    } else if (!category.isActive && patch.categoryId !== tx.categoryId) {
+      // 编辑历史记录时保留原停用分类允许（FE-02），但不能再新归入停用分类
+      details.push({
+        field: "categoryId",
+        reason: `分类「${category.name}」已停用，不能用于新的归类`,
+      });
     }
   }
   if (patch.note !== undefined && patch.note !== null && patch.note.length > 200) {
@@ -358,7 +386,18 @@ export function updateTransaction(id: string, patch: TransactionPatch): Transact
   if (patch.direction !== undefined && tx.direction !== "TRANSFER") tx.direction = patch.direction;
   if (patch.categoryId !== undefined) {
     tx.categoryId = patch.categoryId;
-    tx.status = patch.categoryId ? "classified" : "uncategorized";
+    if (tx.status !== "duplicate" && tx.status !== "refund") {
+      tx.status = patch.categoryId ? "classified" : "uncategorized";
+    }
+  }
+  if (patch.isDuplicate !== undefined) {
+    tx.status = patch.isDuplicate
+      ? "duplicate"
+      : tx.refundOfTransactionId
+        ? "refund"
+        : tx.categoryId
+          ? "classified"
+          : "uncategorized";
   }
 
   tx.updatedAt = new Date().toISOString();
@@ -476,9 +515,11 @@ export function deleteRule(id: string): void {
   RULES.splice(RULES.indexOf(record), 1);
 }
 
-/** 干跑：返回命中的规则与分类，不写库 */
+/** 干跑：返回命中的规则与分类，不写库；停用分类不参与命中（对齐后端 _match） */
 export function testRule(name: string): RuleTestResult {
-  const hit = orderedRules().find((rule) => name.includes(rule.keyword));
+  const hit = orderedRules().find(
+    (rule) => categoryOf(rule.categoryId)?.isActive === true && name.includes(rule.keyword),
+  );
   if (!hit) return { categoryId: null, matchedBy: null, keyword: null, categoryName: null, source: null };
   return {
     categoryId: hit.categoryId,
@@ -493,9 +534,8 @@ export function testRule(name: string): RuleTestResult {
 
 /**
  * 预算按账期（YYYY-MM）分别存储，对齐后端 budgets.period 唯一约束（F-08）。
- * 未设置的月份返回默认值，不抛 404（与后端「未传 month 时回填默认」口径一致）。
+ * 未设置的月份返回 configured=false 且 amount=null，与后端「未设置」口径一致。
  */
-const DEFAULT_BUDGET_AMOUNT = 420000;
 const DEFAULT_WARN = 0.8;
 const DEFAULT_ALERT = 1;
 const BUDGETS = new Map<string, Budget>();
@@ -506,7 +546,8 @@ function budgetFor(month: string): Budget {
   return (
     BUDGETS.get(month) ?? {
       month,
-      amount: DEFAULT_BUDGET_AMOUNT,
+      amount: null,
+      configured: false,
       warnThreshold: DEFAULT_WARN,
       alertThreshold: DEFAULT_ALERT,
     }
@@ -523,12 +564,14 @@ export function saveBudget(input: Partial<Budget> & { month: string }): Budget {
   const next: Budget = {
     month: input.month,
     amount: input.amount ?? current.amount,
+    configured: true,
     warnThreshold: input.warnThreshold ?? current.warnThreshold,
     alertThreshold: input.alertThreshold ?? current.alertThreshold,
   };
 
   const details: Array<{ field: string; reason: string }> = [];
-  if (!Number.isInteger(next.amount) || next.amount <= 0) {
+  const amount = next.amount;
+  if (amount === null || !Number.isInteger(amount) || amount <= 0) {
     details.push({ field: "amount", reason: "预算需为大于 0 的整数「分」" });
   }
   if (!(next.warnThreshold > 0) || next.warnThreshold > 1) {
@@ -552,10 +595,11 @@ export function saveBudget(input: Partial<Budget> & { month: string }): Budget {
 function evaluateBudget(month: string) {
   if (!month) return;
   const config = budgetFor(month);
-  if (config.amount <= 0) return;
+  if (!config.configured || config.amount === null || config.amount <= 0) return;
 
   const spent = monthExpense(month);
-  const ratio = spent / config.amount;
+  const budgetAmount = config.amount;
+  const ratio = spent / budgetAmount;
   const levels: Array<{ level: AlertLevel; threshold: number }> = [
     { level: "WARN", threshold: config.warnThreshold },
     { level: "ALERT", threshold: config.alertThreshold },
@@ -570,7 +614,7 @@ function evaluateBudget(month: string) {
       period: month,
       threshold,
       actual: spent,
-      budget: config.amount,
+      budget: budgetAmount,
       createdAt: new Date().toISOString(),
       read: false,
     });
@@ -617,6 +661,9 @@ export function listInbox(
 
 export function batchClassify(input: BatchClassifyInput): BatchClassifyResult {
   const category = assertCategory(input.categoryId);
+  if (!category.isActive) {
+    throw new StoreError(422, "VALIDATION_ERROR", `分类「${category.name}」已停用，不能用于新的归类`);
+  }
   if (!Array.isArray(input.ids) || input.ids.length === 0)
     throw new StoreError(422, "VALIDATION_ERROR", "ids 不能为空");
 
@@ -1020,8 +1067,14 @@ function validateWardrobeInput(
     details.push({ field: "imageHash", reason: "图片哈希不能超过 128 字符" });
   }
 
-  if (typeof input.imageUrl === "string" && input.imageUrl.length > 1024) {
-    details.push({ field: "imageUrl", reason: "图片地址不能超过 1024 字符" });
+  if (input.imageUrl !== undefined && input.imageUrl !== null) {
+    const url = input.imageUrl.trim();
+    if (url.length > 1024) {
+      details.push({ field: "imageUrl", reason: "图片地址不能超过 1024 字符" });
+    } else if (url !== "" && !url.startsWith("/uploads/") && !url.startsWith("https://")) {
+      details.push({ field: "imageUrl", reason: "图片地址仅支持站内 /uploads/ 路径或 https:// 链接" });
+    }
+  }
   }
 
   if (details.length > 0) {
@@ -1041,7 +1094,7 @@ export function createWardrobeItem(input: NewWardrobeItemInput): WardrobeItem {
     firstWornAt: input.firstWornAt ?? null,
     categoryId: input.categoryId ?? null,
     imageHash: input.imageHash ?? null,
-    imageUrl: input.imageUrl ?? null,
+    imageUrl: input.imageUrl?.trim() || null,
     deletedAt: null,
   };
   WARDROBE.unshift(record);
@@ -1073,7 +1126,7 @@ export function updateWardrobeItem(
   if (patch.clearCategory) record.categoryId = null;
   else if (patch.categoryId !== undefined) record.categoryId = patch.categoryId;
   if (patch.imageHash !== undefined) record.imageHash = patch.imageHash;
-  if (patch.imageUrl !== undefined) record.imageUrl = patch.imageUrl;
+  if (patch.imageUrl !== undefined) record.imageUrl = patch.imageUrl?.trim() || null;
 
   return wardrobeView(record, todayISO());
 }

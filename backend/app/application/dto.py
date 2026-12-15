@@ -12,7 +12,7 @@ from app.domain.entities import (
     PurchaseIntent,
     WardrobeItem,
 )
-from app.domain.enums import CategorySource, Direction, Source
+from app.domain.enums import CategorySource, Direction, Persona, Source
 
 # ------------------------------------------------------------------ 交易
 
@@ -27,6 +27,7 @@ class CreateTransactionCommand:
     merchant: str = ""
     note: str = ""
     category_id: int | None = None
+    idempotency_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -39,6 +40,7 @@ class UpdateTransactionCommand:
     category_id: int | None = None
     clear_category: bool = False
     recategorize: bool = False
+    is_duplicate: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -147,7 +149,7 @@ class StatsSummaryData:
     refund_income_count: int
     excluded_transfer_count: int
     uncategorized_count: int
-    # 前端 MonthSummary 还要求 duplicate；当前后端未持久化重复标记，恒为 0
+    # 前端 MonthSummary.duplicate：疑似重复交易笔数
     duplicate_count: int = 0
     # 净结余 = 总支出 − 总收入（总额法，§2.2：用户实际承担的花费）
     net_balance_cents: int = 0
@@ -235,6 +237,12 @@ class WardrobeItemView:
     timeline: tuple[WardrobeTimelineEvent, ...] = ()
 
 
+@dataclass(frozen=True)
+class ImageUploadResult:
+    image_url: str
+    image_hash: str
+
+
 # ------------------------------------------------------------------ P2 购买意图
 
 
@@ -260,6 +268,7 @@ class SimilarItemView:
 @dataclass(frozen=True)
 class PersuasionResult:
     text: str
+    persona: Persona
     degraded: bool
     work_hours: float | None = None
 

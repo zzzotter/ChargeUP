@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, datetime, timedelta
 
 _BASE = "/api/v1"
@@ -66,6 +67,153 @@ def test_wardrobe_image_hash_reuses_existing_url(api_client):
     )
     body = _create_item(api_client, name="同图复用", imageHash="a" * 64).json()
     assert body["imageUrl"] == "https://cdn.example.com/shoe.png"
+
+
+# ------------------------------------------------- BE-04 衣橱图片真实上传
+
+
+def test_wardrobe_image_upload_serves_static_file_and_associates_item(
+    client_factory, tmp_path
+):
+    upload_dir = tmp_path / "uploads"
+    content = b"\xff\xd8\xff\xe0fake-jpeg-bytes"
+    with client_factory(upload_dir=str(upload_dir)) as client:
+        uploaded = client.post(
+            f"{_BASE}/wardrobe-items/image",
+            files={"file": ("look.jpg", content, "image/jpeg")},
+        )
+        assert uploaded.status_code == 200, uploaded.text
+        body = uploaded.json()
+        assert body["imageUrl"].startswith("/uploads/wardrobe/")
+        assert body["imageUrl"].endswith(".jpg")
+        assert len(body["imageHash"]) == 64
+        assert body["imageHash"] == hashlib.sha256(content).hexdigest()
+
+        served = client.get(body["imageUrl"])
+        assert served.status_code == 200
+        assert served.content == content
+
+        item = _create_item(
+            client,
+            name="外套",
+            imageHash=body["imageHash"],
+            imageUrl=body["imageUrl"],
+        )
+        assert item.status_code == 201, item.text
+        item_id = item.json()["id"]
+        assert item.json()["imageUrl"] == body["imageUrl"]
+        detail = client.get(f"{_BASE}/wardrobe-items/{item_id}").json()
+        assert detail["imageUrl"] == body["imageUrl"]
+        files = list(upload_dir.rglob("*.jpg"))
+        assert len(files) == 1
+        assert files[0].read_bytes() == content
+
+
+def test_wardrobe_image_upload_rejects_invalid_type_empty_and_oversize(
+    client_factory, tmp_path
+):
+    with client_factory(
+        upload_dir=str(tmp_path / "uploads"), wardrobe_image_max_bytes=16
+    ) as client:
+        invalid_type = client.post(
+            f"{_BASE}/wardrobe-items/image",
+            files={"file": ("look.gif", b"GIF89a", "image/gif")},
+        )
+        assert invalid_type.status_code == 422
+        assert invalid_type.json()["code"] == "VALIDATION_ERROR"
+        errors = invalid_type.json()["details"]["errors"]
+        assert errors and errors[0]["loc"] == ["body", "file"]
+
+        empty = client.post(
+            f"{_BASE}/wardrobe-items/image",
+            files={"file": ("look.png", b"", "image/png")},
+        )
+        assert empty.status_code == 422
+        assert empty.json()["details"]["errors"][0]["loc"] == ["body", "file"]
+
+        oversize = client.post(
+            f"{_BASE}/wardrobe-items/image",
+            files={"file": ("look.png", b"x" * 17, "image/png")},
+        )
+        assert oversize.status_code == 422
+        assert "大小限制" in oversize.json()["message"]
+        assert oversize.json()["details"]["errors"][0]["loc"] == ["body", "file"]
+
+        accepted = client.post(
+            f"{_BASE}/wardrobe-items/image",
+            files={"file": ("small.webp", b"RIFF\x00\x00\x00\x00WEBP", "image/webp")},
+        )
+        assert accepted.status_code == 200
+        assert accepted.json()["imageUrl"].endswith(".webp")
+
+
+def test_wardrobe_image_upload_rejects_fake_magic_content(client_factory, tmp_path):
+    upload_dir = tmp_path / "uploads"
+    with client_factory(upload_dir=str(upload_dir)) as client:
+        fake = client.post(
+            f"{_BASE}/wardrobe-items/image",
+            files={"file": ("fake.png", b"<script>alert(1)</script>", "image/png")},
+        )
+        assert fake.status_code == 422
+        assert "图片格式不符" in fake.json()["message"]
+        assert fake.json()["details"]["errors"][0]["loc"] == ["body", "file"]
+
+        mismatched = client.post(
+            f"{_BASE}/wardrobe-items/image",
+            files={"file": ("look.png", b"\xff\xd8\xff\xe0", "image/png")},
+        )
+        assert mismatched.status_code == 422
+        assert not any(path.is_file() for path in upload_dir.rglob("*"))
+
+
+def test_wardrobe_image_upload_deduplicates_same_content(client_factory, tmp_path):
+    upload_dir = tmp_path / "uploads"
+    content = b"\xff\xd8\xff\xe0same-image-bytes"
+    with client_factory(upload_dir=str(upload_dir)) as client:
+        first = client.post(
+            f"{_BASE}/wardrobe-items/image",
+            files={"file": ("look.jpg", content, "image/jpeg")},
+        )
+        second = client.post(
+            f"{_BASE}/wardrobe-items/image",
+            files={"file": ("again.jpeg", content, "image/jpeg")},
+        )
+        assert first.status_code == 200, first.text
+        assert second.status_code == 200, second.text
+        assert second.json()["imageUrl"] == first.json()["imageUrl"]
+        assert second.json()["imageHash"] == first.json()["imageHash"]
+        files = [path for path in upload_dir.rglob("*") if path.is_file()]
+        assert len(files) == 1
+        assert files[0].read_bytes() == content
+
+
+def test_wardrobe_image_url_rejects_unsafe_schemes(api_client):
+    for bad in (
+        "javascript:alert(1)",
+        "data:image/png;base64,AAAA",
+        "http://cdn.example.com/a.png",
+        "/uploads/../secret.png",
+    ):
+        response = _create_item(api_client, name="坏图片", imageUrl=bad)
+        assert response.status_code == 422, bad
+
+    valid = _create_item(api_client, name="站内图片", imageUrl="/uploads/wardrobe/2026/12/a.png")
+    assert valid.status_code == 201
+    assert valid.json()["imageUrl"] == "/uploads/wardrobe/2026/12/a.png"
+
+    intent = _create_intent(api_client, imageUrl="javascript:alert(1)")
+    assert intent.status_code == 422
+
+
+def test_wardrobe_image_upload_respects_module_switch(client_factory, tmp_path):
+    with client_factory(upload_dir=str(tmp_path / "uploads")) as client:
+        client.patch(f"{_BASE}/settings", json={"modules": {"wardrobe": False}})
+        response = client.post(
+            f"{_BASE}/wardrobe-items/image",
+            files={"file": ("look.png", b"png-bytes", "image/png")},
+        )
+        assert response.status_code == 409
+        assert response.json()["code"] == "MODULE_DISABLED"
 
 
 def test_wardrobe_module_switch_returns_409(api_client):
@@ -138,7 +286,15 @@ def test_intent_persuasion_degrades_without_api_key(api_client):
     body = response.json()
     assert body["degraded"] is True
     assert body["text"]
+    assert body["persona"] == "DIRECT"
     assert body["workHours"] == 19.0
+
+    defaulted = api_client.post(
+        f"{_BASE}/purchase-intents/{intent['id']}/persuasion",
+        json={},
+    )
+    assert defaulted.status_code == 200
+    assert defaulted.json()["persona"] == "RATIONAL"
 
 
 def test_intent_module_switch_returns_409(api_client):

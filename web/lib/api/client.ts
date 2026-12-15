@@ -33,6 +33,7 @@ import type {
   TxPage,
   TxQuery,
   UserSettings,
+  WardrobeImageUpload,
   WardrobeItem,
   WardrobeImageUpload,
   WardrobeQuery,
@@ -156,6 +157,7 @@ export function getMonthSummary(month: string): Promise<MonthSummary> {
   return request<MonthSummary>(`/stats/summary?${params.toString()}`);
 }
 
+/** GET /stats/monthly：month 为截止月份（对齐后端 month 参数，不使用 endPeriod） */
 export function getMonthlyTrend(month: string, months = 6): Promise<TrendPoint[]> {
   const params = new URLSearchParams({ months: String(months) });
   if (month) params.set("month", month);
@@ -223,8 +225,8 @@ export async function listImports(
 /* -------------------------------------------------------------- 预算与预警 */
 
 /**
- * 读取预算：不传 month 时后端按服务端当前月返回（未设置则回填默认值，不会 404）；
- * 传 month 时若该月未设置预算，后端返回 404 —— 调用方需自行决定是否兜底。
+ * 读取预算：不传 month 时后端按服务端当前月返回；任意月份未设置时都返回
+ * `{amount: null, configured: false}`，前端据此展示「未设置」引导，不会拿到占位预算。
  */
 export function getBudget(month?: string): Promise<Budget> {
   const query = month ? `?month=${encodeURIComponent(month)}` : "";
@@ -258,9 +260,13 @@ export function suggestCategory(merchant: string): Promise<CategorySuggestion> {
   return request<CategorySuggestion>(`/categories/suggest?name=${encodeURIComponent(merchant)}`);
 }
 
-export function createTransaction(input: NewTransactionInput): Promise<Transaction> {
+export function createTransaction(
+  input: NewTransactionInput,
+  options?: { idempotencyKey?: string },
+): Promise<Transaction> {
   return request<Transaction>("/transactions", {
     method: "POST",
+    headers: options?.idempotencyKey ? { "Idempotency-Key": options.idempotencyKey } : undefined,
     body: JSON.stringify(input),
   });
 }
@@ -425,7 +431,7 @@ export function listWardrobeItems(query: WardrobeQuery = {}): Promise<Page<Wardr
   return request<Page<WardrobeItem>>(`/wardrobe-items?${params.toString()}`);
 }
 
-/** 对齐 §7.2：POST /wardrobe-items —— 只提交约定字段，图片以哈希表达 */
+/** 对齐 §7.2：POST /wardrobe-items —— 图片地址/哈希均透传服务端上传结果 */
 export function createWardrobeItem(input: NewWardrobeItemInput): Promise<WardrobeItem> {
   return request<WardrobeItem>("/wardrobe-items", {
     method: "POST",
@@ -561,14 +567,14 @@ export function findSimilarItems(id: string): Promise<SimilarMatch[]> {
 }
 
 /**
- * AI 劝阻（§7.2）：body `{persona}`，后端 8 秒超时后返回 200 + `degraded=true` 的模板文案。
- * 客户端超时放宽到 12s，确保能收到降级结果而不是先被 Abort（Q8）。
+ * AI 劝阻（§7.2）：body `{persona}`，后端 8 秒超时后返回 200 + `degraded=true` 的模板文案；
+ * 响应直接包含实际采用的 persona，无需前端补字段。客户端超时放宽到 12s，确保能收到降级结果（Q8）。
  * 密钥只在服务端，前端不持有任何 AI 凭证。
  */
 export function generatePersuasion(id: string, persona: Persona): Promise<Persuasion> {
-  return request<Omit<Persuasion, "persona">>(
+  return request<Persuasion>(
     `/purchase-intents/${id}/persuasion`,
     { method: "POST", body: JSON.stringify({ persona }) },
     { timeoutMs: 12_000 },
-  ).then((result) => ({ ...result, persona }));
+  );
 }

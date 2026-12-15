@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
@@ -19,6 +20,8 @@ from app.domain.errors import DomainError
 LOGGER = logging.getLogger(__name__)
 
 REQUEST_ID_HEADER = "X-Request-ID"
+# 仅透传安全字符集的客户端请求号，避免日志注入/响应头注入
+_SAFE_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 _STATUS_CODES = {
     400: "BAD_REQUEST",
@@ -62,6 +65,7 @@ _VALIDATION_MESSAGES = {
     "bool_parsing": "必须为布尔值",
     "json_invalid": "请求体不是合法 JSON",
     "model_attributes_type": "请求体必须为对象",
+    "extra_forbidden": "包含未知字段",
 }
 
 
@@ -70,7 +74,11 @@ def install_request_context(app: FastAPI) -> None:
 
     @app.middleware("http")
     async def _request_id_middleware(request: Request, call_next):
-        request_id = (request.headers.get(REQUEST_ID_HEADER) or uuid4().hex[:12]).strip()[:64]
+        candidate = (request.headers.get(REQUEST_ID_HEADER) or "").strip()
+        if candidate and _SAFE_REQUEST_ID.fullmatch(candidate):
+            request_id = candidate
+        else:
+            request_id = uuid4().hex[:12]
         request.state.request_id = request_id
         response = await call_next(request)
         response.headers[REQUEST_ID_HEADER] = request_id

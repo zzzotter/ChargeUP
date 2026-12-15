@@ -19,7 +19,15 @@ branch_labels = None
 depends_on = None
 
 
+def _is_sqlite() -> bool:
+    return op.get_bind().dialect.name == "sqlite"
+
+
 def upgrade() -> None:
+    if _is_sqlite():
+        # SQLite 的 INTEGER 本身即 64 位有符号整数，且不支持 ALTER COLUMN ... TYPE；
+        # 跳过类型变更即可安全存储 10^12 分以内的金额。
+        return
     op.alter_column(
         "transactions",
         "amount_cents",
@@ -44,6 +52,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    if _is_sqlite():
+        return
     op.alter_column(
         "budget_events",
         "spent_cents",

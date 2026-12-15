@@ -1,6 +1,3 @@
-# 由 FastAPI 自动生成，请勿手改。
-# 重新生成（在 backend/ 目录）：
-#   python -c "import yaml; from app.main import app; s = app.openapi(); s['servers'] = [{'url': 'http://127.0.0.1:8000', 'description': '本地开发'}]; open('../api/openapi.yaml', 'w', encoding='utf-8').write(yaml.safe_dump(s, allow_unicode=True, sort_keys=False, width=120))"
 openapi: 3.1.0
 info:
   title: ledger-guard API
@@ -17,7 +14,9 @@ info:
 
     - 金额一律整数「分」，字段名 `amount` / `totalExpense` 等；不接受浮点金额。
 
-    - 时间 ISO 8601 带时区偏移（如 `2026-11-24T18:20:11+08:00`）。
+    - 时间 ISO 8601 必须带时区偏移（如 `2026-11-24T18:20:11+08:00`），年份限制在 2000 ~ 当前年+1。
+
+    - 手动创建交易可选带 `Idempotency-Key` 请求头：同键同内容重放返回原记录，同键不同内容返回 409。
 
     - 分页 `page` 从 1 开始，`pageSize` 默认 20（上限 100），响应 `{items,page,pageSize,total}`。
 
@@ -28,6 +27,8 @@ info:
     - 错误统一 `{code, message, details}`；重复资源 409 `DUPLICATE_RESOURCE`，参数校验 422 `VALIDATION_ERROR`。
 
     - 设置环境变量 `API_TOKEN` 后，除 `/health*` 外的接口都需要 `Authorization: Bearer <token>`。
+
+    - 未配置 `API_TOKEN` 时仅允许绑定回环地址，非回环绑定启动时拒绝（除非 `ALLOW_INSECURE_BIND=1`）。
 
     '
   version: 0.1.0
@@ -127,6 +128,33 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BatchClassifyRead'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - ApiToken: []
+  /api/v1/transactions/batch-soft-delete:
+    post:
+      tags:
+      - 交易
+      summary: 批量软删除（移入回收）
+      operationId: batch_soft_delete_api_v1_transactions_batch_soft_delete_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BatchSoftDeleteRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchSoftDeleteRead'
         '422':
           description: Validation Error
           content:
@@ -293,10 +321,22 @@ paths:
     post:
       tags:
       - 交易
-      summary: 新建交易（快捷填写/手动）
+      summary: 新建交易（快捷填写/手动；支持 Idempotency-Key）
       operationId: create_transaction_api_v1_transactions_post
       security:
       - ApiToken: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 128
+          - type: 'null'
+          description: 可选幂等键，重复提交返回同一笔交易
+          title: Idempotency-Key
+        description: 可选幂等键，重复提交返回同一笔交易
       requestBody:
         required: true
         content:
@@ -462,6 +502,14 @@ paths:
           - $ref: '#/components/schemas/CategoryType'
           - type: 'null'
           title: Type
+      - name: isActive
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Isactive
       responses:
         '200':
           description: Successful Response
@@ -690,7 +738,7 @@ paths:
     post:
       tags:
       - 导入
-      summary: 导入微信/支付宝账单（CSV / XLSX）
+      summary: 导入微信/支付宝账单（CSV / XLSX / XLSM）
       operationId: import_bill_api_v1_imports_csv_post
       requestBody:
         content:
@@ -923,7 +971,7 @@ paths:
     get:
       tags:
       - 预算
-      summary: 读取预算与阈值（未设置返回默认值）
+      summary: 读取预算与阈值（未设置返回 configured=false）
       operationId: get_budget_api_v1_budget_get
       security:
       - ApiToken: []
@@ -1178,6 +1226,33 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/wardrobe-items/image:
+    post:
+      tags:
+      - 物品档案
+      summary: 上传物品图片（jpg/jpeg/png/webp，≤5MB）
+      operationId: upload_item_image_api_v1_wardrobe_items_image_post
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Body_upload_item_image_api_v1_wardrobe_items_image_post'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WardrobeImageUploadRead'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - ApiToken: []
   /api/v1/wardrobe-items/{item_id}:
     get:
       tags:
@@ -1555,7 +1630,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SettingsRead'
+                $ref: '#/components/schemas/SettingsUpdateRead'
         '422':
           description: Validation Error
           content:
@@ -1686,13 +1761,35 @@ components:
       required:
       - keyword
       title: BatchRuleInput
+    BatchSoftDeleteRead:
+      properties:
+        deleted:
+          type: integer
+          title: Deleted
+      type: object
+      required:
+      - deleted
+      title: BatchSoftDeleteRead
+    BatchSoftDeleteRequest:
+      properties:
+        ids:
+          items:
+            type: integer
+          type: array
+          maxItems: 500
+          minItems: 1
+          title: Ids
+      type: object
+      required:
+      - ids
+      title: BatchSoftDeleteRequest
     Body_import_bill_api_v1_imports_csv_post:
       properties:
         file:
           type: string
           contentMediaType: application/octet-stream
           title: File
-          description: 微信/支付宝导出的 CSV 或 XLSX 文件
+          description: 微信/支付宝导出的 CSV、XLSX 或 XLSM 文件
         source:
           anyOf:
           - $ref: '#/components/schemas/Source'
@@ -1702,13 +1799,26 @@ components:
       required:
       - file
       title: Body_import_bill_api_v1_imports_csv_post
+    Body_upload_item_image_api_v1_wardrobe_items_image_post:
+      properties:
+        file:
+          type: string
+          contentMediaType: application/octet-stream
+          title: File
+          description: 物品图片文件
+      type: object
+      required:
+      - file
+      title: Body_upload_item_image_api_v1_wardrobe_items_image_post
     BudgetRead:
       properties:
         month:
           type: string
           title: Month
         amount:
-          type: integer
+          anyOf:
+          - type: integer
+          - type: 'null'
           title: Amount
         warnThreshold:
           type: number
@@ -1716,12 +1826,16 @@ components:
         alertThreshold:
           type: number
           title: Alertthreshold
+        configured:
+          type: boolean
+          title: Configured
       type: object
       required:
       - month
       - amount
       - warnThreshold
       - alertThreshold
+      - configured
       title: BudgetRead
     BudgetUpsertRequest:
       properties:
@@ -2258,6 +2372,8 @@ components:
         text:
           type: string
           title: Text
+        persona:
+          $ref: '#/components/schemas/Persona'
         degraded:
           type: boolean
           title: Degraded
@@ -2269,6 +2385,7 @@ components:
       type: object
       required:
       - text
+      - persona
       - degraded
       - workHours
       title: PersuasionRead
@@ -2655,12 +2772,43 @@ components:
           $ref: '#/components/schemas/Persona'
         modules:
           $ref: '#/components/schemas/ModulesRead'
+        billingCycleStartDay:
+          type: integer
+          title: Billingcyclestartday
       type: object
       required:
       - hourlyRate
       - persona
       - modules
+      - billingCycleStartDay
       title: SettingsRead
+    SettingsUpdateRead:
+      properties:
+        hourlyRate:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Hourlyrate
+        persona:
+          $ref: '#/components/schemas/Persona'
+        modules:
+          $ref: '#/components/schemas/ModulesRead'
+        billingCycleStartDay:
+          type: integer
+          title: Billingcyclestartday
+        billingCycleNotice:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Billingcyclenotice
+      type: object
+      required:
+      - hourlyRate
+      - persona
+      - modules
+      - billingCycleStartDay
+      title: SettingsUpdateRead
+      description: PATCH /settings 响应：修改账期起始日时附带历史数据影响提示。
     SettingsUpdateRequest:
       properties:
         hourlyRate:
@@ -2678,6 +2826,13 @@ components:
           anyOf:
           - $ref: '#/components/schemas/ModulesUpdate'
           - type: 'null'
+        billingCycleStartDay:
+          anyOf:
+          - type: integer
+            maximum: 28.0
+            minimum: 1.0
+          - type: 'null'
+          title: Billingcyclestartday
       type: object
       title: SettingsUpdateRequest
     SimilarItemRead:
@@ -2732,6 +2887,9 @@ components:
         totalIncome:
           type: integer
           title: Totalincome
+        refundIncomeCount:
+          type: integer
+          title: Refundincomecount
         excludedRefundCount:
           type: integer
           title: Excludedrefundcount
@@ -2755,6 +2913,7 @@ components:
       - month
       - totalExpense
       - totalIncome
+      - refundIncomeCount
       - excludedRefundCount
       - excludedTransferCount
       - uncategorizedCount
@@ -2968,6 +3127,12 @@ components:
           type: boolean
           title: Recategorize
           default: false
+        isDuplicate:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Isduplicate
+          description: 显式传 true/false 可标记或取消疑似重复
       type: object
       title: TransactionUpdateRequest
     ValidationError:
@@ -2996,6 +3161,19 @@ components:
       - msg
       - type
       title: ValidationError
+    WardrobeImageUploadRead:
+      properties:
+        imageUrl:
+          type: string
+          title: Imageurl
+        imageHash:
+          type: string
+          title: Imagehash
+      type: object
+      required:
+      - imageUrl
+      - imageHash
+      title: WardrobeImageUploadRead
     WardrobeItemCreateRequest:
       properties:
         name:
@@ -3188,9 +3366,9 @@ components:
       scheme: bearer
 tags:
 - name: 交易
-  description: 账本分页、详情、编辑、软删除/恢复、批量归类
+  description: 账本分页、详情、编辑、软删除/恢复、批量归类与批量软删除
 - name: 分类
-  description: 分类 CRUD、分类建议与来源标注
+  description: 分类 CRUD、停用/启用、分类建议与来源标注
 - name: 分类规则
   description: 关键词规则 CRUD 与干跑测试
 - name: 导入
@@ -3202,11 +3380,11 @@ tags:
 - name: 预警
   description: 预警事件流与已读标记
 - name: 物品档案
-  description: P1 物品 CRUD、日均成本与图片哈希复用
+  description: P1 物品 CRUD、日均成本与图片上传/复用
 - name: 购买意图
   description: P2 冷静期状态机、决策、相似度与 AI 劝阻
 - name: 设置
-  description: 时薪、人设与模块开关
+  description: 时薪、人设、模块开关与账单起始日
 - name: 系统
   description: 健康检查（免鉴权）
 servers:

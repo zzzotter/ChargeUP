@@ -21,9 +21,10 @@ router = APIRouter(prefix="/categories", tags=["分类"])
 @router.get("", response_model=list[CategoryRead], summary="分类列表")
 def list_categories(
     type: CategoryType | None = Query(default=None),
+    is_active: bool | None = Query(default=None, alias="isActive"),
     container: Container = Depends(get_container),
 ) -> list[CategoryRead]:
-    views = container.categories.list()
+    views = container.categories.list(is_active=is_active)
     if type is not None:
         views = [view for view in views if view.category.type is type]
     return [category_to_read(view) for view in views]

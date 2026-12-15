@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable
 from datetime import datetime, tzinfo
+from pathlib import Path
 
 from app.application.dto import (
     CreateWardrobeItemCommand,
+    ImageUploadResult,
     UpdateWardrobeItemCommand,
     WardrobeItemView,
     WardrobeTimelineEvent,
@@ -18,13 +21,25 @@ from app.domain.ports.repositories import UnitOfWork
 from app.domain.time import as_utc
 
 _SORT_FIELDS = {"purchasedAt", "dailyCost", "category"}
+_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+_DEFAULT_IMAGE_MAX_BYTES = 5 * 1024 * 1024
 
 
 class WardrobeService:
-    def __init__(self, uow_factory: Callable[[], UnitOfWork], clock: Clock, tz: tzinfo) -> None:
+    def __init__(
+        self,
+        uow_factory: Callable[[], UnitOfWork],
+        clock: Clock,
+        tz: tzinfo,
+        *,
+        upload_dir: str = "uploads",
+        image_max_bytes: int = _DEFAULT_IMAGE_MAX_BYTES,
+    ) -> None:
         self._uow_factory = uow_factory
         self._clock = clock
         self._tz = tz
+        self._upload_dir = Path(upload_dir).resolve()
+        self._image_max_bytes = image_max_bytes
 
     # ------------------------------------------------------------------ 查询
 
@@ -62,6 +77,59 @@ class WardrobeService:
             if item is None:
                 raise NotFoundError("物品不存在或已删除")
             return self._to_view(item, self._clock.now())
+
+    # ------------------------------------------------------------------ 图片上传
+
+    def upload_image(self, filename: str, content: bytes) -> ImageUploadResult:
+        """校验并保存衣橱图片，返回同源静态地址与内容哈希。"""
+        suffix = Path(filename or "").suffix.lower()
+        if suffix not in _IMAGE_EXTENSIONS:
+            raise ValidationError("仅支持 jpg、jpeg、png、webp 格式的图片")
+        if not content:
+            raise ValidationError("图片内容为空")
+        if len(content) > self._image_max_bytes:
+            raise ValidationError(
+                f"图片超过大小限制（{self._image_max_bytes / (1024 * 1024):g}MB）"
+            )
+        if not _is_real_image(content, suffix):
+            raise ValidationError("文件内容与图片格式不符")
+        digest = hashlib.sha256(content).hexdigest()
+        existing_url = self._find_existing_image(digest)
+        if existing_url is not None:
+            return ImageUploadResult(image_url=existing_url, image_hash=digest)
+        local = as_utc(self._clock.now()).astimezone(self._tz)
+        relative = Path("wardrobe") / f"{local.year:04d}" / f"{local.month:02d}"
+        target_dir = self._upload_dir / relative
+        target_dir.mkdir(parents=True, exist_ok=True)
+        # 文件名使用内容哈希：同内容天然落到同一路径，重复上传不重复占用磁盘
+        stored_name = f"{digest}{suffix}"
+        target_path = target_dir / stored_name
+        if not target_path.exists():
+            target_path.write_bytes(content)
+        image_url = f"/uploads/{relative.as_posix()}/{stored_name}"
+        return ImageUploadResult(image_url=image_url, image_hash=digest)
+
+    def _find_existing_image(self, digest: str) -> str | None:
+        """按内容哈希查找已落盘的图片（先看物品档案，再扫描存储目录）。"""
+        with self._uow_factory() as uow:
+            item = uow.wardrobe.find_by_image_hash(digest)
+        if item is not None and item.image_url and item.image_url.startswith("/uploads/"):
+            relative = item.image_url[len("/uploads/") :]
+            candidate = (self._upload_dir / relative).resolve()
+            try:
+                candidate.relative_to(self._upload_dir)
+            except ValueError:
+                candidate = None
+            if candidate is not None and candidate.is_file():
+                return item.image_url
+        wardrobe_root = self._upload_dir / "wardrobe"
+        if not wardrobe_root.is_dir():
+            return None
+        for candidate in sorted(wardrobe_root.rglob(f"{digest}.*")):
+            if candidate.is_file() and candidate.stem == digest:
+                relative = candidate.relative_to(self._upload_dir).as_posix()
+                return f"/uploads/{relative}"
+        return None
 
     # ------------------------------------------------------------------ 写入
 
@@ -165,6 +233,17 @@ class WardrobeService:
             daily_cost_cents=item.daily_cost_cents(days_since),
             timeline=tuple(timeline),
         )
+
+
+def _is_real_image(content: bytes, suffix: str) -> bool:
+    """按文件头魔数校验真实图片格式，避免仅凭扩展名落盘任意内容。"""
+    if suffix == ".png":
+        return content.startswith(b"\x89PNG\r\n\x1a\n")
+    if suffix in (".jpg", ".jpeg"):
+        return content.startswith(b"\xff\xd8\xff")
+    if suffix == ".webp":
+        return len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP"
+    return False
 
 
 def _parse_sort(raw: str) -> tuple[str, bool]:

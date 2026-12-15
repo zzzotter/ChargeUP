@@ -48,6 +48,34 @@ def require_token(
         )
 
 
+def install_uploads_guard(app: FastAPI, token: str | None) -> None:
+    """配置令牌后，/uploads/ 静态图片同样需要 Bearer 令牌，避免绕过鉴权直接读取。"""
+    if not token:
+        return
+
+    @app.middleware("http")
+    async def _uploads_guard(request: Request, call_next):
+        path = request.url.path
+        if path == "/uploads" or path.startswith("/uploads/"):
+            header = request.headers.get("authorization", "")
+            scheme, _, provided = header.partition(" ")
+            if scheme.lower() != "bearer" or not token_matches(provided.strip(), token):
+                request_id = getattr(request.state, "request_id", "-")
+                return JSONResponse(
+                    status_code=401,
+                    content={
+                        "code": "UNAUTHORIZED",
+                        "message": "访问上传资源需要令牌（Authorization: Bearer <API_TOKEN>）",
+                        "details": {"requestId": request_id},
+                    },
+                    headers={
+                        "WWW-Authenticate": "Bearer",
+                        REQUEST_ID_HEADER: request_id,
+                    },
+                )
+        return await call_next(request)
+
+
 def install_docs_guard(app: FastAPI, token: str | None, *, docs_enabled: bool) -> None:
     """开启文档且配置了令牌时，文档路径同样需要 Bearer 令牌。"""
     if not token or not docs_enabled:
@@ -65,7 +93,7 @@ def install_docs_guard(app: FastAPI, token: str | None, *, docs_enabled: bool) -
                     content={
                         "code": "UNAUTHORIZED",
                         "message": "文档接口需要访问令牌",
-                        "details": {"request_id": request_id},
+                        "details": {"requestId": request_id},
                     },
                     headers={
                         "WWW-Authenticate": "Bearer",

@@ -69,6 +69,8 @@ export type TransactionPatch = {
   occurredAt?: string;
   note?: string | null;
   direction?: "EXPENSE" | "INCOME";
+  /** 显式传 false 可取消疑似重复标记 */
+  isDuplicate?: boolean;
 };
 
 /** 账本筛选条件，直接映射到 URL 查询参数 */
@@ -98,12 +100,16 @@ export type TxPage = Page<Transaction>;
 export type MonthSummary = {
   totalExpense: number;
   totalIncome: number;
+  /** 净额 = 总支出 − 总收入（与后端 netBalance 一致） */
+  netBalance: number;
   uncategorized: number;
   duplicate: number;
   /** 不计收支的转账笔数（单独统计） */
   excludedTransferCount: number;
   /** 计入总收入那部分退款的笔数（旧口径：被剔除的退款笔数） */
   refundIncomeCount: number;
+  /** @deprecated 过渡别名，与 refundIncomeCount 同值 */
+  excludedRefundCount: number;
   /** 净结余 = 总支出 − 总收入；为负数表示这个账期净赚 */
   netBalance: number;
 };
@@ -139,7 +145,7 @@ export type TrendPoint = {
   expense: number;
 };
 
-/** GET /stats/categories —— 分类支出分布（已剔除转账、扣回退款） */
+/** GET /stats/categories —— 分类支出分布（仅支出计入，转账不计入；总额法不扣减退款） */
 export type CategorySlice = {
   categoryId: string | null;
   name: string;
@@ -152,7 +158,10 @@ export type CategorySlice = {
 export type Budget = {
   /** "YYYY-MM"：这条预算归属的账期（后端 GET /budget 返回，PUT 时回传，避免跨月写错月） */
   month: string;
-  amount: number;
+  /** 未设置预算时为 null，需结合 configured 判断，不能当作 0 元或占位默认值 */
+  amount: number | null;
+  /** false 表示该账期尚未设置预算（amount 为 null，阈值为系统默认） */
+  configured: boolean;
   warnThreshold: number;
   alertThreshold: number;
 };
@@ -323,7 +332,7 @@ export type NewWardrobeItemInput = {
   purchasedAt: string;
   categoryId: string | null;
   firstWornAt?: string | null;
-  /** 图片内容哈希；不传表示无图 */
+  /** 图片内容哈希（服务端上传接口返回） */
   imageHash?: string | null;
   /** 上传接口返回的图片地址；与 imageHash 一起提交 */
   imageUrl?: string | null;
@@ -418,7 +427,7 @@ export type SimilarMatch = {
  */
 export type Persuasion = {
   text: string;
-  /** 后端响应不含该字段，由前端按本次请求的人设补齐（契约要求保留） */
+  /** 服务端实际采用的人设（请求未指定时为设置中的默认人设） */
   persona: Persona;
   degraded: boolean;
   /** 价格折算成多少小时工资；未设置时薪时为 null */

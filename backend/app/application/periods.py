@@ -31,13 +31,18 @@ def resolve_timezone(name: str, logger: logging.Logger | None = None) -> tzinfo:
 
 
 def period_of(moment: datetime, tz: ZoneInfo, start_day: int = 1) -> str:
-    """交易所属账期：起始日为 1 时就是自然月，否则按「当天 >= 起始日」归到本月。"""
+    """返回交易所属账期主标识 YYYY-MM。
+
+    start_day=1 时为自然月；自定义起始日时，本地日小于起始日归属上一个月账期。
+    """
     local = as_utc(moment).astimezone(tz)
-    if start_day >= 2 and local.day < start_day:
-        # 还没到本月的起始日 → 属于上一个账期
-        year, month = (local.year, local.month - 1) if local.month > 1 else (local.year - 1, 12)
-        return f"{year:04d}-{month:02d}"
-    return f"{local.year:04d}-{local.month:02d}"
+    year, month = local.year, local.month
+    if start_day > 1 and local.day < start_day:
+        if month == 1:
+            year, month = year - 1, 12
+        else:
+            month -= 1
+    return f"{year:04d}-{month:02d}"
 
 
 def to_utc(moment: datetime, tz: ZoneInfo) -> datetime:
@@ -57,8 +62,18 @@ def local_day_bounds(day: date, tz: ZoneInfo) -> tuple[datetime, datetime]:
     return start, end
 
 
-def month_bounds(period: str, tz: ZoneInfo, start_day: int = 1) -> tuple[datetime, datetime]:
+def month_bounds(
+    period: str, tz: ZoneInfo, start_day: int = 1
+) -> tuple[datetime, datetime]:
     return period_bounds(period, tz, start_day)
+
+
+def start_day_of(settings: object | None) -> int:
+    """从用户设置读取账单起始日，缺省为 1。"""
+    value = getattr(settings, "billing_cycle_start_day", 1) if settings is not None else 1
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 28:
+        return 1
+    return value
 
 
 def local_date(moment: datetime, tz: ZoneInfo) -> date:

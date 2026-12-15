@@ -76,3 +76,20 @@ def test_unrelated_merchant_refund_hint_does_not_pair():
     expense = make(1, 1000, Direction.EXPENSE, days=0, merchant="咖啡")
     income = make(2, 1000, Direction.INCOME, days=1, merchant="工资-退款")
     assert detect_refund_pairs([expense, income]) == []
+
+
+def test_partial_refunds_can_pair_multiple_within_remaining_amount():
+    expense = make(1, 10000, Direction.EXPENSE, days=0)
+    refund_a = make(2, 4000, Direction.INCOME, days=1)
+    refund_b = make(3, 4000, Direction.INCOME, days=2)
+    refund_over = make(4, 4000, Direction.INCOME, days=3)
+    pairs = detect_refund_pairs([expense, refund_a, refund_b, refund_over])
+    assert [(p.original_id, p.refund_id) for p in pairs] == [(1, 2), (1, 3)]
+
+
+def test_explicit_link_ignores_non_expense_original():
+    original = make(1, 5000, Direction.EXPENSE, days=0)
+    refund = make(2, 5000, Direction.INCOME, days=1)
+    refund.refund_of_transaction_id = 1
+    original.direction = Direction.TRANSFER
+    assert detect_refund_pairs([original, refund]) == []

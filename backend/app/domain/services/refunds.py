@@ -46,10 +46,18 @@ def detect_refund_pairs(
     transactions: Sequence[Transaction],
     window: timedelta = DEFAULT_REFUND_WINDOW,
 ) -> list[RefundPair]:
-    """在给定交易集合内识别退款对，返回按退款时间排序的结果。"""
+    """在给定交易集合内识别退款对，返回按退款时间排序的结果。
+
+    支持全额与部分退款：退款金额不超过原支出剩余可退金额，且商户可对应、
+    在窗口内不早于原支出。同一笔支出可对应多笔部分退款，但累计不超过原支出金额。
+    """
     known = {txn.id: txn for txn in transactions if txn.id is not None}
-    used: set[int] = set()
+    used_refunds: set[int] = set()
     pairs: list[RefundPair] = []
+
+    expenses = [t for t in transactions if t.direction is Direction.EXPENSE and t.id is not None]
+    remaining: dict[int, int] = {t.id: t.amount_cents for t in expenses if t.id is not None}
+    expense_by_id = {t.id: t for t in expenses if t.id is not None}
 
     # 1. 尊重已存在的显式关联
     for txn in transactions:
@@ -58,37 +66,52 @@ def detect_refund_pairs(
         original = known.get(txn.refund_of_transaction_id)
         if original is None or original.id is None:
             continue
-        if original.direction is txn.direction:
+        if original.direction is not Direction.EXPENSE:
             continue
-        used.update({txn.id, original.id})
+        if txn.direction is not Direction.INCOME:
+            continue
+        if txn.id in used_refunds:
+            continue
+        used_refunds.add(txn.id)
+        if original.id in remaining:
+            remaining[original.id] = max(0, remaining[original.id] - txn.amount_cents)
         pairs.append(RefundPair(original_id=original.id, refund_id=txn.id))
 
-    # 2. 自动匹配：金额相反 + 时间窗口内 + 可证明是退款
-    expenses = [t for t in transactions if t.direction is Direction.EXPENSE and t.id is not None]
+    # 2. 自动匹配：金额不超过原支出 + 时间窗口内 + 商户可对应（支持部分退款）
     incomes = sorted(
         (t for t in transactions if t.direction is Direction.INCOME and t.id is not None),
         key=lambda t: (t.occurred_at, t.id or 0),
     )
 
     for refund in incomes:
-        if refund.id in used:
+        if refund.id is None or refund.id in used_refunds:
             continue
-        best: tuple[tuple[int, int, int], Transaction] | None = None
+        best: tuple[tuple[int, int, int, int], Transaction] | None = None
         for expense in expenses:
-            if expense.id in used or expense.amount_cents != refund.amount_cents:
+            if expense.id is None or expense.id not in expense_by_id:
+                continue
+            leftover = remaining.get(expense.id, 0)
+            if leftover <= 0 or refund.amount_cents > leftover:
                 continue
             delta = refund.occurred_at - expense.occurred_at
             if delta < timedelta(0) or delta > window:
                 continue
             if not _is_auto_pairable(expense, refund):
                 continue
-            same_merchant = 0 if _merchant_matches(expense, refund) else 1
-            score = (same_merchant, int(delta.total_seconds()), expense.id or 0)
+            # 优先刚好抵完剩余金额、其次同商户（恒为真）、再按时间与 id 稳定排序
+            score = (
+                0 if refund.amount_cents == leftover else 1,
+                int(delta.total_seconds()),
+                expense.id,
+                refund.id,
+            )
             if best is None or score < best[0]:
                 best = (score, expense)
-        if best is not None and best[1].id is not None and refund.id is not None:
-            used.update({best[1].id, refund.id})
-            pairs.append(RefundPair(original_id=best[1].id, refund_id=refund.id))
+        if best is not None and best[1].id is not None:
+            expense = best[1]
+            used_refunds.add(refund.id)
+            remaining[expense.id] = max(0, remaining[expense.id] - refund.amount_cents)
+            pairs.append(RefundPair(original_id=expense.id, refund_id=refund.id))
 
     pairs.sort(key=lambda pair: pair.refund_id)
     return pairs

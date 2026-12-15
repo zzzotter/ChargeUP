@@ -158,6 +158,7 @@ docker compose up -d
 | `API_PREFIX` | backend | 默认 `/api/v1`，改后同步 Caddyfile 的 `/api/*` 与前端构建值 |
 | `CORS_ORIGINS` | backend | 开发态需包含前端源；同源交付态可不依赖 |
 | `API_TOKEN` | backend | 留空=免鉴权（仅限回环）；填写后前端需注入 Bearer（§3.4） |
+| `ALLOW_INSECURE_BIND` | backend / compose | 容器内 uvicorn 绑定 `0.0.0.0` 所需；compose 默认注入 `1`，非回环暴露须依赖代理层鉴权（§7） |
 | `NEXT_PUBLIC_API_BASE` | web 构建期 | 开发：`http://127.0.0.1:8000/api/v1`；交付：`/api/v1` |
 | `DEEPSEEK_API_KEY` | backend | 留空则劝阻 `degraded=true` 模板降级 |
 
@@ -216,7 +217,7 @@ handle /api/* {
 | 项 | 状态 | 影响 |
 | --- | --- | --- |
 | 截图 OCR | 页面标注第 19 天实现 | 截图入账入口不可用，其余导入正常 |
-| 图片上传 | 已支持真实上传（`POST /api/v1/wardrobe-items/image`，落盘 `chargeup_uploads` 卷，同源 `/uploads/*` 访问） | 单张 ≤5MB、仅 jpg/png/webp |
+| 图片上传 | 服务端校验 jpg/png/webp（≤5MB）、按内容 SHA-256 去重落盘到 `/data/uploads`，由 Caddy `/uploads/*` 同源提供 | 原图会经 API 落盘（存于 `chargeup_uploads` 卷）；同图复用存储 |
 | CLIP 精排 | 后端仅元数据粗筛 | 相似度可用但不含视觉精排 |
 | 设置页开关 | 门禁生效，但设置页暂无开关控件 | 需调 `PATCH /settings` 或等前端补齐 |
 
@@ -231,7 +232,7 @@ handle /api/* {
 | `start.bat` / `stop.bat` | Windows 一键启动 / 停止（Docker 路径） |
 | `docker-compose.yml` | db + api + web + caddy 四服务编排 |
 | `web.Dockerfile` | Next.js 多阶段构建（构建期写入 `/api/v1`） |
-| `Caddyfile` | 同源反向代理：`/api/*`、`/uploads/*` → api，其余 → web |
+| `Caddyfile` | 同源反向代理：`/api/*` 与 `/uploads/*` → api，其余 → web |
 | `.env.example` | 交付态环境变量模板 |
 | `scripts/smoke.ps1` | 启动后冒烟检查 |
 
@@ -263,6 +264,7 @@ PROXY_PORT=8080
 	}
 	encode zstd gzip
 	handle /api/* { reverse_proxy api:8000 }
+	handle /uploads/* { reverse_proxy api:8000 }
 	handle { reverse_proxy web:3000 }
 }
 ```
@@ -289,6 +291,7 @@ ledger.example.com {
 		family <密码哈希>
 	}
 	handle /api/* { reverse_proxy api:8000 }
+	handle /uploads/* { reverse_proxy api:8000 }
 	handle { reverse_proxy web:3000 }
 }
 ```

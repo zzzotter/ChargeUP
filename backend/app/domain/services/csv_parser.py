@@ -17,13 +17,14 @@ import io
 import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from app.domain.enums import Direction, ImportRowStatus, Source
 from app.domain.money import InvalidAmountError, parse_amount_to_cents
 from app.domain.redaction import redact_text
-from app.domain.time import as_utc
+from app.domain.services.categorization import normalize_text
+from app.domain.time import as_utc, validate_transaction_time
 
 MAX_ISSUES = 50
 _ENCODINGS = ("utf-8-sig", "gb18030")
@@ -45,7 +46,8 @@ _ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("description", ("商品", "商品说明", "商品名称", "备注")),
     ("direction", ("收/支", "收支", "资金流向", "收支类型")),
     ("external_id", ("交易单号", "交易号", "交易订单号", "订单号")),
-    ("trade_type", ("交易类型", "类型")),
+    ("trade_type", ("交易类型", "交易分类", "类型")),
+    ("status", ("交易状态", "当前状态", "状态")),
 )
 
 _TIME_FORMATS = (
@@ -73,6 +75,7 @@ class ParsedRow:
     merchant: str
     external_id: str
     note: str = ""
+    status: str = ""  # 原始交易状态文本（支付宝交易状态 / 微信当前状态）
 
 
 @dataclass(frozen=True)
@@ -201,20 +204,77 @@ def _parse_time(raw: str, tzinfo: ZoneInfo) -> datetime:
     text = " ".join((raw or "").split())
     for fmt in _TIME_FORMATS:
         try:
-            return as_utc(datetime.strptime(text, fmt).replace(tzinfo=tzinfo))
+            moment = datetime.strptime(text, fmt).replace(tzinfo=tzinfo)
         except ValueError:
             continue
+        # 与手动录入共用领域层时间范围校验：超出 2000 ~ 当前年+1 的行拒识
+        validate_transaction_time(moment)
+        return as_utc(moment)
     raise ValueError(f"无法识别的时间：{raw!r}")
 
 
-def _parse_direction(raw: str, amount_cents: int, trade_type: str, description: str) -> Direction:
-    """方向判定优先级：收/支显式值 > 交易类型关键词 > 金额符号。
+_TRANSFER_KEYWORDS = (
+    "零钱充值",
+    "零钱提现",
+    "账户存取",
+    "转账",
+    "提现",
+    "充值",
+)
+_REFUND_WINDOW = timedelta(days=7)
 
-    D-02：不能先看「转账」关键词，否则「收入」会被误判为 TRANSFER；
-    只有收/支为空或「/」时才用交易类型兜底。
+
+def _looks_like_transfer_refund(context: str, status_text: str) -> bool:
+    """转账/红包类退款与信用还款属于本人资金回流，不计收入。"""
+    if any(keyword in context for keyword in ("信用还款", "信用卡还款", "花呗还款", "借呗还款")):
+        return True
+    if "还款" in context and any(keyword in context for keyword in ("信用", "信用卡", "花呗", "借呗")):
+        return True
+    if any(keyword in context for keyword in ("转账", "红包")):
+        refund_hint = any(keyword in context for keyword in ("退款", "退回", "返还")) or any(
+            keyword in status_text for keyword in ("退款", "退回")
+        )
+        if refund_hint:
+            return True
+    return False
+
+
+def _parse_direction(
+    raw: str,
+    amount_cents: int,
+    trade_type: str,
+    description: str,
+    status: str = "",
+    *,
+    has_refund: bool = False,
+) -> Direction:
+    """方向判定：收/支 + 交易状态 + 交易分类综合判定。
+
+    优先级：转账红包退款/信用还款例外 > 真实退款 > 交易关闭 > 收/支显式值 >
+    交易类型关键词兜底 > 金额符号（D-02：显式收/支不被「转账」关键词覆盖）。
     """
     text = normalize_header(raw)
+    status_text = normalize_header(status)
+    trade_text = normalize_header(trade_type)
     context = normalize_header(f"{trade_type} {description}")
+
+    # 1. 转账红包类退款、信用还款：即使平台标为收入或不计收支，也按 TRANSFER
+    if _looks_like_transfer_refund(context, status_text):
+        return Direction.TRANSFER
+
+    # 2. 真实退款：支付宝「交易分类=退款」/ 微信「xxx-退款」/ 退款成功，统一计为 INCOME
+    if "退款" in trade_text or "退款成功" in status_text:
+        return Direction.INCOME
+
+    # 3. 支付宝交易关闭：从未扣款按中性（TRANSFER）；有真实退款对应时保留原支出
+    if "交易关闭" in status_text:
+        if "收入" in text or text in ("收",):
+            return Direction.INCOME
+        if has_refund:
+            return Direction.EXPENSE
+        return Direction.TRANSFER
+
+    # 4. 收/支显式值
     if "不计收支" in text:
         return Direction.TRANSFER
     if "收入" in text or text in ("收", "收入"):
@@ -222,14 +282,38 @@ def _parse_direction(raw: str, amount_cents: int, trade_type: str, description: 
     if "支出" in text or text in ("支", "支出"):
         return Direction.EXPENSE
 
-    # 收/支缺失或为「/」：按交易类型识别内部资金流动（D-01）
-    if any(keyword in context for keyword in ("零钱充值", "零钱提现", "账户存取")):
-        return Direction.TRANSFER
-    if "转账" in context or "提现" in context:
+    # 5. 收/支缺失或为「/」：按交易类型识别内部资金流动（D-01/D-02）
+    if any(keyword in context for keyword in _TRANSFER_KEYWORDS):
         return Direction.TRANSFER
     if "退款" in context:
         return Direction.INCOME
     return Direction.EXPENSE if amount_cents >= 0 else Direction.INCOME
+
+
+def _merchant_matches(left: str, right: str) -> bool:
+    left_name = normalize_text(left)
+    right_name = normalize_text(right)
+    if not left_name or not right_name:
+        return False
+    return left_name in right_name or right_name in left_name
+
+
+def _has_refund_match(record: dict, provisional: Sequence[tuple[dict, Direction]]) -> bool:
+    """判断关闭单是否存在金额/商户可对应的真实退款流水。"""
+    amount = record["amount_cents"]
+    merchant = record["merchant"]
+    occurred_at = record["occurred_at"]
+    for other, direction in provisional:
+        if direction is not Direction.INCOME:
+            continue
+        if other["amount_cents"] != amount:
+            continue
+        if not _merchant_matches(merchant, other["merchant"]):
+            continue
+        delta = other["occurred_at"] - occurred_at
+        if timedelta(0) <= delta <= _REFUND_WINDOW:
+            return True
+    return False
 
 
 def _resolve_source(
@@ -305,6 +389,7 @@ def _parse_rows(
         )
 
     parsed: list[ParsedRow] = []
+    pending: list[dict] = []
     issues: list[ParseIssue] = []
     data_rows = 0
     rejected = 0
@@ -321,7 +406,8 @@ def _parse_rows(
 
         amount_raw = _cell(row, columns.get("amount"))
         time_raw = _cell(row, columns.get("occurred_at"))
-        external_id = _cell(row, columns.get("external_id")).lstrip("\t'\"")
+        # 外部单号统一去除首尾空白（含尾随制表符）与首部引号，保证配对与去重可匹配
+        external_id = _cell(row, columns.get("external_id")).strip().lstrip("\t'\"").strip()
         if not amount_raw or not time_raw:
             _add_issue(issues, offset, ImportRowStatus.MISSING_COLUMNS, "金额或时间缺失", joined)
             rejected += 1
@@ -345,20 +431,53 @@ def _parse_rows(
             rejected += 1
             continue
 
-        trade_type = _cell(row, columns.get("trade_type"))
-        description = _cell(row, columns.get("description"))
-        direction = _parse_direction(
-            _cell(row, columns.get("direction")), signed_cents, trade_type, description
+        pending.append(
+            {
+                "occurred_at": occurred_at,
+                "signed_cents": signed_cents,
+                "amount_cents": abs(signed_cents),
+                "merchant": sanitize_cell_text(_cell(row, columns.get("merchant"))),
+                "external_id": external_id,
+                "description": _cell(row, columns.get("description")),
+                "raw_direction": _cell(row, columns.get("direction")),
+                "trade_type": _cell(row, columns.get("trade_type")),
+                "status": _cell(row, columns.get("status")),
+            }
         )
 
+    provisional = [
+        (
+            item,
+            _parse_direction(
+                item["raw_direction"],
+                item["signed_cents"],
+                item["trade_type"],
+                item["description"],
+                item["status"],
+            ),
+        )
+        for item in pending
+    ]
+
+    for item, direction in provisional:
+        if "交易关闭" in normalize_header(item["status"]):
+            direction = _parse_direction(
+                item["raw_direction"],
+                item["signed_cents"],
+                item["trade_type"],
+                item["description"],
+                item["status"],
+                has_refund=_has_refund_match(item, provisional),
+            )
         parsed.append(
             ParsedRow(
-                occurred_at=occurred_at,
-                amount_cents=abs(signed_cents),
+                occurred_at=item["occurred_at"],
+                amount_cents=item["amount_cents"],
                 direction=direction,
-                merchant=sanitize_cell_text(_cell(row, columns.get("merchant"))),
-                external_id=external_id,
-                note=sanitize_cell_text(description),
+                merchant=item["merchant"],
+                external_id=item["external_id"],
+                note=sanitize_cell_text(item["description"]),
+                status=item["status"],
             )
         )
 

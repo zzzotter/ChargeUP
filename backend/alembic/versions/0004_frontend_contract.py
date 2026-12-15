@@ -28,7 +28,7 @@ def upgrade() -> None:
     op.add_column("categories", sa.Column("color", sa.String(length=16), nullable=True))
     op.add_column(
         "categories",
-        sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.text("true")),
+        sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.true()),
     )
     op.add_column(
         "budget_events",
@@ -36,7 +36,7 @@ def upgrade() -> None:
     )
     op.add_column(
         "budget_events",
-        sa.Column("read", sa.Boolean(), nullable=False, server_default=sa.text("false")),
+        sa.Column("read", sa.Boolean(), nullable=False, server_default=sa.false()),
     )
 
     op.create_table(
@@ -53,7 +53,7 @@ def upgrade() -> None:
         sa.Column("duration_ms", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("failures", sa.JSON(), nullable=False),
         sa.Column(
-            "created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")
+            "created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
         ),
         sa.PrimaryKeyConstraint("id"),
     )
@@ -63,11 +63,11 @@ def upgrade() -> None:
         sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
         sa.Column("hourly_rate_cents", sa.BigInteger(), nullable=True),
         sa.Column("persona", sa.String(length=16), nullable=False, server_default="RATIONAL"),
-        sa.Column("module_wardrobe", sa.Boolean(), nullable=False, server_default=sa.text("true")),
-        sa.Column("module_intents", sa.Boolean(), nullable=False, server_default=sa.text("true")),
-        sa.Column("module_feedback", sa.Boolean(), nullable=False, server_default=sa.text("true")),
+        sa.Column("module_wardrobe", sa.Boolean(), nullable=False, server_default=sa.true()),
+        sa.Column("module_intents", sa.Boolean(), nullable=False, server_default=sa.true()),
+        sa.Column("module_feedback", sa.Boolean(), nullable=False, server_default=sa.true()),
         sa.Column(
-            "updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")
+            "updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
         ),
         sa.PrimaryKeyConstraint("id"),
     )

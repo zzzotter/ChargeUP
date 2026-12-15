@@ -44,6 +44,9 @@ services:
       APP_TIMEZONE: ${APP_TIMEZONE:-Asia/Shanghai}
       API_PREFIX: ${API_PREFIX:-/api/v1}
       API_TOKEN: ${API_TOKEN:-}
+      # 容器内 uvicorn 需绑定 0.0.0.0；api 不向宿主机发布端口，对外仅经 proxy 的 PROXY_BIND（默认回环），
+      # 因此显式确认允许无令牌绑定容器网卡；非回环暴露前请按 README §7 在代理层加鉴权
+      ALLOW_INSECURE_BIND: ${ALLOW_INSECURE_BIND:-1}
       DOCS_ENABLED: ${DOCS_ENABLED:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       SEED_ON_STARTUP: ${SEED_ON_STARTUP:-true}
@@ -55,10 +58,10 @@ services:
       AI_TIMEOUT_SECONDS: ${AI_TIMEOUT_SECONDS:-8}
       # 衣橱图片（BE-04）：落盘到独立命名卷，容器重启不丢
       UPLOADS_DIR: /data/uploads
-    volumes:
-      - chargeup_uploads:/data/uploads
     expose:
       - "8000"
+    volumes:
+      - chargeup_uploads:/data/uploads
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000${API_PREFIX:-/api/v1}/health', timeout=3)\""]
       interval: 10s

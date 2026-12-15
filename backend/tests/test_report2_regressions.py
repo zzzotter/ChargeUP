@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
+
+import pytest
 
 from app.domain.money import format_cents, parse_amount_to_cents
 
@@ -86,11 +89,59 @@ def test_docs_disabled_by_default_when_token_configured(client_factory):
 
 def test_docs_require_token_when_explicitly_enabled(client_factory):
     with client_factory(api_token="docs-token", docs_enabled=True) as client:
-        assert client.get("/docs").status_code == 401
+        unauthorized = client.get("/docs")
+        assert unauthorized.status_code == 401
+        body = unauthorized.json()
+        assert body["code"] == "UNAUTHORIZED"
+        assert body["details"]["requestId"]
+        assert "request_id" not in body["details"]
+        assert body["details"]["requestId"] == unauthorized.headers["X-Request-ID"]
         document = client.get("/docs", headers={"Authorization": "Bearer docs-token"})
         assert document.status_code == 200
         spec = client.get("/openapi.json", headers={"Authorization": "Bearer docs-token"}).json()
         assert spec["openapi"].startswith("3.")
+
+
+def test_non_loopback_bind_without_token_refuses_startup(client_factory, monkeypatch):
+    monkeypatch.setattr(
+        sys, "argv", ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    )
+    with pytest.raises(RuntimeError, match="ALLOW_INSECURE_BIND"):
+        with client_factory():
+            pass
+
+
+def test_non_loopback_bind_allowed_with_token_or_explicit_flag(client_factory, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["uvicorn", "app.main:app", "--host", "0.0.0.0"])
+
+    with client_factory(api_token="bind-token") as client:
+        assert client.get(f"{BASE}/health").status_code == 200
+
+    with client_factory(allow_insecure_bind=True) as client:
+        assert client.get(f"{BASE}/health").status_code == 200
+
+
+def test_loopback_bind_without_token_still_starts(client_factory, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["uvicorn", "app.main:app", "--host", "127.0.0.1"])
+    with client_factory() as client:
+        assert client.get(f"{BASE}/health").status_code == 200
+
+
+def test_runtime_bind_host_detects_programmatic_uvicorn_config():
+    from app.main import _runtime_bind_host
+
+    class FakeConfig:
+        host = "0.0.0.0"
+        uds = None
+
+    class FakeServer:
+        def __init__(self) -> None:
+            self.config = FakeConfig()
+
+        def detect(self) -> str | None:
+            return _runtime_bind_host()
+
+    assert FakeServer().detect() == "0.0.0.0"
 
 
 # ------------------------------------------------------ W3 校验文案中文
@@ -146,6 +197,11 @@ def test_duplicate_confidence_marks_missing_merchant(api_client):
     ).json()["items"]
     assert low[0]["transactionId"] == created["id"]
     assert low[0]["confidence"] == "LOW"
+    # LOW 仅提示，不得把原交易持久化为疑似重复
+    detail = api_client.get(f"{BASE}/transactions/{created['id']}").json()
+    assert detail["status"] != "duplicate"
+    summary = api_client.get(f"{BASE}/stats/summary", params={"month": "2026-11"}).json()
+    assert summary["duplicate"] == 0
 
     high = api_client.post(
         f"{BASE}/transactions/duplicates/check",
@@ -156,6 +212,19 @@ def test_duplicate_confidence_marks_missing_merchant(api_client):
         },
     ).json()["items"]
     assert high[0]["confidence"] == "HIGH"
+    detail = api_client.get(f"{BASE}/transactions/{created['id']}").json()
+    assert detail["status"] == "duplicate"
+    summary = api_client.get(f"{BASE}/stats/summary", params={"month": "2026-11"}).json()
+    assert summary["duplicate"] == 1
+
+    # PATCH isDuplicate=false 可撤销误标，账本状态与统计同步恢复
+    cleared = api_client.patch(
+        f"{BASE}/transactions/{created['id']}", json={"isDuplicate": False}
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["status"] == "classified"
+    summary = api_client.get(f"{BASE}/stats/summary", params={"month": "2026-11"}).json()
+    assert summary["duplicate"] == 0
 
 
 # ---------------------------------------- S2 重分类截断可感知
@@ -202,3 +271,41 @@ def test_patch_with_null_category_clears_it(api_client):
 def test_amount_helpers_are_integer_based():
     assert parse_amount_to_cents("¥1,234.56") == 123456
     assert format_cents(123456) == "1234.56"
+
+
+# ------------------------------------------------ SQLite 空库迁移链
+def test_sqlite_migration_upgrade_head(tmp_path, monkeypatch):
+    from alembic.config import Config
+    from sqlalchemy import create_engine, inspect
+
+    from alembic import command
+    from app.infrastructure.db import Database
+    from app.infrastructure.seeding import seed_defaults
+
+    backend = Path(__file__).resolve().parents[1]
+    db_file = tmp_path / "migrate.db"
+    url = f"sqlite+pysqlite:///{db_file.as_posix()}"
+    monkeypatch.setenv("DATABASE_URL", url)
+
+    config = Config(str(backend / "alembic.ini"))
+    config.set_main_option("script_location", str(backend / "alembic"))
+    command.upgrade(config, "head")
+
+    engine = create_engine(url)
+    try:
+        inspector = inspect(engine)
+        assert "transactions" in inspector.get_table_names()
+        columns = {column["name"] for column in inspector.get_columns("transactions")}
+        assert "is_duplicate" in columns
+        assert "version" in {c["name"] for c in inspector.get_columns("purchase_intents")}
+    finally:
+        engine.dispose()
+
+    # 迁移后的 SQLite 库必须能直接播种与写入（默认值不能依赖 PostgreSQL 的 now()）
+    database = Database(url)
+    try:
+        seed_defaults(database.unit_of_work)
+        with database.unit_of_work() as uow:
+            assert len(uow.categories.list()) > 0
+    finally:
+        database.dispose()

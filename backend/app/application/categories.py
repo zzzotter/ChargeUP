@@ -18,10 +18,13 @@ class CategoryService:
 
     # ------------------------------------------------------------------ 分类
 
-    def list(self) -> list[CategoryView]:
-        """分类列表，附带规则条数与未删除交易数（前端 W09 左栏展示）。"""
+    def list(self, *, is_active: bool | None = None) -> list[CategoryView]:
+        """分类列表，附带规则条数与未删除交易数（前端 W09 左栏展示）。
+
+        is_active 为空返回全部（管理页需要看到已停用分类）；传入布尔值按启用状态过滤。
+        """
         with self._uow_factory() as uow:
-            categories = uow.categories.list()
+            categories = uow.categories.list(is_active=is_active)
             rule_counts = uow.rules.counts_by_category()
             transaction_counts = uow.transactions.counts_by_category()
         return [
@@ -116,7 +119,11 @@ class CategoryService:
         )
 
     def _match(self, uow: UnitOfWork, name: str):
-        categories = {category.id: category for category in uow.categories.list() if category.id}
+        categories = {
+            category.id: category
+            for category in uow.categories.list()
+            if category.id and category.is_active
+        }
         entity_by_rule: dict[tuple[str, int, bool], CategoryRule] = {}
         rules: list[MatchRule] = []
         for rule in uow.rules.list():

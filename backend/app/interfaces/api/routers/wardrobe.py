@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
+from starlette.concurrency import run_in_threadpool
 
 from app.application.dto import CreateWardrobeItemCommand, UpdateWardrobeItemCommand
-from app.domain.errors import ModuleDisabledError
+from app.domain.errors import ModuleDisabledError, ValidationError
 from app.interfaces.api.deps import Container, get_container
-from app.infrastructure.image_store import invalid_image_error
 from app.interfaces.api.schemas import (
     Page,
-    WardrobeImageRead,
+    WardrobeImageUploadRead,
     WardrobeItemCreateRequest,
     WardrobeItemRead,
     WardrobeItemUpdateRequest,
@@ -19,10 +19,39 @@ from app.interfaces.api.schemas import (
 
 router = APIRouter(prefix="/wardrobe-items", tags=["物品档案"])
 
+_IMAGE_CHUNK_SIZE = 256 * 1024
+_ALLOWED_IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp")
+
 
 def require_wardrobe_module(container: Container = Depends(get_container)) -> None:
     if not container.user_settings.get().module_wardrobe:
         raise ModuleDisabledError("物品档案模块已关闭")
+
+
+def _field_error(message: str) -> ValidationError:
+    """返回带字段定位的错误详情，便于前端在文件字段上展示。"""
+    return ValidationError(
+        message,
+        details={
+            "errors": [
+                {"loc": ["body", "file"], "type": "value_error", "msg": message}
+            ]
+        },
+    )
+
+
+async def _read_limited(file: UploadFile, limit: int) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(_IMAGE_CHUNK_SIZE)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > limit:
+            raise _field_error(f"图片超过大小限制（{limit / (1024 * 1024):g}MB）")
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 @router.get(
@@ -51,6 +80,35 @@ def list_items(
 
 
 @router.post(
+    "/image",
+    response_model=WardrobeImageUploadRead,
+    summary="上传物品图片（jpg/jpeg/png/webp，≤5MB）",
+    dependencies=[Depends(require_wardrobe_module)],
+)
+async def upload_item_image(
+    request: Request,
+    file: UploadFile = File(..., description="物品图片文件"),
+    container: Container = Depends(get_container),
+) -> WardrobeImageUploadRead:
+    filename = (file.filename or "").strip()
+    if not filename.lower().endswith(_ALLOWED_IMAGE_EXTENSIONS):
+        raise _field_error("仅支持 jpg、jpeg、png、webp 格式的图片")
+    limit = container.settings.wardrobe_image_max_bytes
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > limit + 64 * 1024:
+        # multipart 边界与表头会带来少量开销，仅拦截明显超限请求
+        raise _field_error(f"图片超过大小限制（{limit / (1024 * 1024):g}MB）")
+    content = await _read_limited(file, limit)
+    if not content:
+        raise _field_error("图片内容为空")
+    try:
+        result = await run_in_threadpool(container.wardrobe.upload_image, filename, content)
+    except ValidationError as exc:
+        raise _field_error(exc.message) from exc
+    return WardrobeImageUploadRead(image_url=result.image_url, image_hash=result.image_hash)
+
+
+@router.post(
     "",
     response_model=WardrobeItemRead,
     status_code=201,
@@ -73,29 +131,6 @@ def create_item(
         )
     )
     return wardrobe_item_to_read(view, container.tz)
-
-
-# 静态路径先于 /{item_id} 声明，避免 "image" 被当成物品 id
-@router.post(
-    "/image",
-    response_model=WardrobeImageRead,
-    summary="上传衣橱图片（BE-04 / §5.2）",
-    description="multipart/form-data，字段名 file；只接受 jpg/png/webp 且不超过 5MB，返回可访问地址与内容哈希。",
-    dependencies=[Depends(require_wardrobe_module)],
-)
-async def upload_image(
-    file: UploadFile = File(..., description="jpg / png / webp 图片，单张 ≤ 5MB"),
-    container: Container = Depends(get_container),
-) -> WardrobeImageRead:
-    max_bytes = container.settings.wardrobe_image_max_bytes
-    declared_size = getattr(file, "size", None)
-    if isinstance(declared_size, int) and declared_size > max_bytes:
-        raise invalid_image_error(f"图片不能超过 {max_bytes // (1024 * 1024)}MB")
-
-    stored = container.image_store.save_wardrobe_image(
-        await file.read(), now=container.clock.now()
-    )
-    return WardrobeImageRead(image_url=stored.image_url, image_hash=stored.image_hash)
 
 
 @router.get(

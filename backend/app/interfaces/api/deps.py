@@ -13,8 +13,7 @@ from app.application.budgets import BudgetService
 from app.application.categories import CategoryService
 from app.application.imports import ImportService
 from app.application.intents import PurchaseIntentService
-from app.application.periods import resolve_timezone
-from app.application.periods import period_of
+from app.application.periods import period_of, resolve_timezone
 from app.application.settings import SettingsService
 from app.application.statistics import StatisticsService
 from app.application.transactions import TransactionService
@@ -78,10 +77,17 @@ class Container:
             self.tz,
             on_change=(self.budgets.ensure_events,),
             transactions=self.transactions,
+            refund_window_days=settings.refund_window_days,
             start_day=start_day,
         )
         self.categories = CategoryService(uow_factory)
-        self.wardrobe = WardrobeService(uow_factory, self.clock, self.tz)
+        self.wardrobe = WardrobeService(
+            uow_factory,
+            self.clock,
+            self.tz,
+            upload_dir=settings.uploads_dir,
+            image_max_bytes=settings.wardrobe_image_max_bytes,
+        )
         self.intents = PurchaseIntentService(
             uow_factory,
             self.clock,

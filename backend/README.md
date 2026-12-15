@@ -78,14 +78,20 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 - **鉴权**：在 `.env` 设置 `API_TOKEN` 后，除 `/health*` 外所有接口都要求
   `Authorization: Bearer <token>`（常量时间比较，失败返回 401）；未设置时保持免鉴权模式，
   启动日志会告警，此时**只能绑定 `127.0.0.1`**，不得直接暴露到局域网/公网。
+  **启动护栏**：未配置令牌时若检测到 `--host 0.0.0.0`（或 `UVICORN_HOST` 非回环地址）
+  会直接拒绝启动；同时会从 uvicorn 启动栈帧读取编程式启动（`uvicorn.run(app, host=...)` /
+  `Server(Config(app, host=...))`）的实际绑定地址，避免绕过命令行检查。
+  `docker-compose.yml` 仅把端口映射到 `127.0.0.1` 并显式设置 `ALLOW_INSECURE_BIND=1`，
+  直接手工启动请保持 `--host 127.0.0.1` 或配置令牌。
 - **文档**：配置令牌后 `/docs`、`/redoc`、`/openapi.json` 默认关闭（404）；
   若显式 `DOCS_ENABLED=true`，这些路径同样要求 Bearer 令牌（401）。
 - **健康检查**：只返回存活/就绪信息，不暴露鉴权开关；时区同时给出配置值
   `timezone` 与实际生效值 `timezone_effective`、`timezone_fallback`。
 - **金额上限**：单笔金额上限 100 亿元（`10^12` 分），超出返回 422；数据库列已升级为 `BIGINT`。
 - **全角输入**：金额解析前做 NFKC 归一化，`１２３．４５`、`￥１，２３４．５６` 均可直接录入。
-- **错误结构**：所有错误统一为 `{code, message, details.requestId}`（D-08 对齐前端），
-  响应头 `X-Request-ID` 可追溯；500 不返回堆栈。
+- **错误结构**：所有错误统一为 `{code, message, details}`，校验错误 `details` 为
+  `{requestId, errors:[{loc,type,msg}]}`（D-08 对齐前端），401 等鉴权错误为
+  `details.requestId` 且与响应头 `X-Request-ID` 一致、可追溯；500 不返回堆栈。
 - **数据库与凭据**：compose 的用户名/密码/库名全部来自 `backend/.env`，
   端口映射为 `127.0.0.1:5432:5432`，不会把数据库暴露到局域网。
 - **脱敏**：拒识原文、日志中的长单号/手机号会先遮蔽再输出。
@@ -112,7 +118,7 @@ P2 状态机/一次性延期/相似度/无密钥降级。
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/transactions` | 列表：`month/source/categoryId/direction/q/page/pageSize/sort`；默认 `-occurredAt` |
-| POST | `/transactions` | 快捷填写/手动写入：`merchant,amount,direction,occurredAt,categoryId?,note?`；服务端 `source=MANUAL` |
+| POST | `/transactions` | 快捷填写/手动写入：`merchant,amount,direction,occurredAt,categoryId?,note?`；服务端 `source=MANUAL`；可选 `Idempotency-Key` 请求头保证重试幂等 |
 | GET | `/transactions/{id}` | 详情（软删除记录需 `includeDeleted=true`） |
 | PATCH | `/transactions/{id}` | 编辑；`categoryId: null` 显式清空，`recategorize` 重跑规则，三者互斥 |
 | DELETE | `/transactions/{id}` | 软删除返回 204；`hard=true` 一律 405 `HARD_DELETE_FORBIDDEN` |
@@ -128,19 +134,19 @@ P2 状态机/一次性延期/相似度/无密钥降级。
 | GET/POST | `/category-rules` | 规则列表（用户优先）/ 新建 |
 | DELETE | `/category-rules/{id}` | 删除用户规则；内置规则只读返回 409 |
 | POST | `/category-rules/test` | 干跑：命中分类与规则来源（RULE/BUILTIN） |
-| POST | `/imports/csv` | 账单导入（CSV / XLSX 按文件头自动识别）：幂等去重；返回 `ImportReport`（importId/created/duplicated/failed/durationMs） |
-| POST | `/imports/screenshot-candidates` | 截图候选批量入账（source=SCREENSHOT，自动生成 `SCR-*` 单号） |
+| POST | `/imports/csv` | 账单导入（CSV / XLSX / XLSM 按文件头自动识别）：幂等去重；返回 `ImportReport`（importId/created/duplicated/failed/durationMs）；文件名做路径剥离与控制字符清理 |
+| POST | `/imports/screenshot-candidates` | 截图候选批量入账（source=SCREENSHOT，自动生成 `SCR-*` 单号）；`skipped` 为实际命中重复跳过的行数 |
 | GET | `/imports` | 导入历史分页 |
 | GET | `/imports/{id}/report` | 导入报告详情 |
-| GET | `/stats/summary?month=` | 仪表盘概要（总额法，BE-07）：总支出/总收入/净结余/转账笔数/退款计入收入笔数/未分类数 |
-| GET | `/stats/monthly?months=6` | 月度支出趋势（升序） |
-| GET | `/stats/categories?month=` | 分类分布：`categoryId/name/amount/ratio` |
-| GET/PUT | `/budget` | 读取/保存预算；`amount` 整数分，`warnThreshold < alertThreshold`（0~1 小数） |
+| GET | `/stats/summary?month=` | 仪表盘概要（总额法）：`totalExpense/totalIncome/netBalance`、`refundIncomeCount`（计入总收入的退款笔数，过渡别名 `excludedRefundCount` 同值）、`excludedTransferCount`、`uncategorized/duplicate` |
+| GET | `/stats/monthly?months=6&month=` | 月度支出趋势（升序），`month` 为截止月份（默认当月） |
+| GET | `/stats/categories?month=` | 分类分布：`categoryId/name/amount/ratio`（仅支出，不扣减退款） |
+| GET/PUT | `/budget` | 读取/保存预算；`amount` 整数分，`warnThreshold < alertThreshold`（0~1 小数）；`GET /budget` 任意月份未设置都返回 `{month, amount:null, configured:false, 默认阈值}` |
 | GET | `/alerts` | 预警事件分页：`level/period/read/page/pageSize` |
 | PATCH | `/alerts/{id}` | 标记已读 |
-| GET/PATCH | `/settings` | 时薪（整数分或 null）/ 人设 / 模块开关 / 账单起始日 `billingCycleStartDay`（1–28，BE-06） |
+| GET/PATCH | `/settings` | 时薪（整数分或 null）/ 人设 / 模块开关 / 账期起始日；PATCH 修改起始日时返回 `billingCycleNotice` 提示历史账期会重算 |
 | GET/POST | `/wardrobe-items` | P1 列表（`q/categoryId/sort/page/pageSize`）/ 新增；`sort=purchasedAt|dailyCost|category` |
-| POST | `/wardrobe-items/image` | 图片上传（§5.2）：`multipart` 字段 `file`，jpg/png/webp ≤5MB → `{imageUrl, imageHash}`；`/uploads/**` 同源静态访问 |
+| POST | `/wardrobe-items/image` | 上传物品图片（jpg/jpeg/png/webp，≤5MB）：校验文件魔数、服务端计算 SHA-256、按哈希去重存储，返回 `{imageUrl, imageHash}` |
 | GET/PATCH/DELETE | `/wardrobe-items/{id}` | 详情（`dailyCost/daysSince/wornTimeline`）/ 编辑 / 软删除 |
 | GET/POST | `/purchase-intents` | P2 列表（`status` 过滤）/ 新增 |
 | GET | `/purchase-intents/{id}` | 详情（含 `remainingSeconds/expired`） |
@@ -148,21 +154,35 @@ P2 状态机/一次性延期/相似度/无密钥降级。
 | POST | `/purchase-intents/{id}/defer` | 延期 48h，仅一次，二次 409 |
 | POST | `/purchase-intents/{id}/decision` | `BOUGHT/ABANDONED/DEFERRED`；非法流转 409 |
 | POST | `/purchase-intents/{id}/similar` | 元数据粗筛相似物品 |
-| POST | `/purchase-intents/{id}/persuasion` | AI 劝阻；8s 超时/无密钥时 `degraded=true` |
+| POST | `/purchase-intents/{id}/persuasion` | AI 劝阻；8s 超时/无密钥时 `degraded=true`；响应始终包含实际采用的 `persona` |
 
 ## 关键实现约定
 
 - **整数分**：对外字段 `amount`/`totalExpense`/`actual` 等一律为整数「分」（内部仍以 `*_cents`、`BIGINT` 存储）；
   单笔上限 100 亿元，超限或非整数输入统一 422。
+- **时间校验**：领域层 `validate_transaction_time` 统一校验：必须带时区偏移（拒绝 naive 时间），
+  年份限定在 `2000 ~ 当前年+1`；手动交易、PATCH、截图候选返回 422，CSV/XLSX 账单导入
+  则按行拒识（`INVALID_TIME`，不落库），避免导入绕过范围校验。
+- **图片地址**：`imageUrl` 仅接受 `/uploads/...` 站内相对路径（禁止 `..`、反斜杠、控制字符）
+  或 `https://` 链接；`javascript:`、`data:`、`http://` 一律 422。
+- **幂等创建**：`POST /transactions` 支持可选 `Idempotency-Key` 请求头（≤128 字符）；
+  同键同内容重放返回原交易，同键但金额/方向/时间/商户/备注不同返回 409 `CONFLICT`；
+  若该幂等键对应的交易已被软删除，重放同样返回 409 `CONFLICT`（不会假成功）；
+  不传该头时保持原行为（每次新建）。
 - **软删除**：`deletedAt` 表达删除；默认查询过滤，`includeDeleted=true` 可审计；无物理删除接口。
 - **幂等导入**：`(source, external_id)` 唯一；软删除记录仍占单号，重复导入不会复活旧流水（如需恢复应走显式接口）。
 - **分类优先级**：用户规则 > 内置词库 > `null`；未命中进入收件箱。规则与分类类型（收入/支出）匹配后才参与；
   显式指定的分类同样必须与收支方向一致，否则 422。
-- **统计口径**：排除 `TRANSFER`；仅「金额相反 + 7 天内 + 商户可对应」的对才自动剔除，
-  显式 `refund_of_transaction_id` 一律采信；仅有「退款」字样但商户无关的收入不会吞掉支出（D-03）。
+- **统计口径（总额法）**：排除 `TRANSFER`；全部 `EXPENSE` 计入总支出（不扣回退款），
+  全部 `INCOME` 计入总收入（含已关联退款，`refundIncomeCount` 统计其笔数，过渡别名
+  `excludedRefundCount` 同值）；分类分布与月度趋势复用同一支出口径。退款配对仍用于
+  标记来源（`refund_of_transaction_id`），但不再从统计中剔除。
 - **资金流向**：`收/支` 显式值优先；仅当其为空或 `/` 时才按交易类型兜底，
   「零钱充值/零钱提现/账户存取」判为 `TRANSFER`（D-01/D-02）。
 - **预算阈值**：库内以基点（bps）存储，`8000=80%`；API 对外暴露 0~1 小数（`warnThreshold`/`alertThreshold`）。
+  **不再回填 4200 元占位预算**：任意月份未设置时 `GET /budget`（无论是否显式传 `month`）都返回
+  `{month, amount: null, configured: false, warnThreshold: 默认值, alertThreshold: 默认值}`，
+  前端据此展示「未设置预算」引导。
   事件表 `(period, level)` 唯一；支出回落后写入 `revoked_at`，再次越线时清除标记重新激活并重置已读，
   因此不会重复插入事件。`/alerts` 返回 `threshold`（事件创建时阈值快照）与 `read` 状态。
 - **并发写入**：`(source, external_id)` 预检查只是优化，真正兜底是唯一约束；
@@ -173,6 +193,13 @@ P2 状态机/一次性延期/相似度/无密钥降级。
 - **账单解析**：CSV（utf-8/gb18030）与 XLSX（openpyxl，含数字金额/日期单元格）共用表头自适应识别
   （不写死 24/16 行）；单行异常只拒识该行；`failed` 为真实总数，
   `failures` 明细最多 50 条；显式 `source` 优先于内容探测；旧版 `.xls` 提示另存为 `.xlsx`/`.csv`。
+- **导入文件名**：服务端只取 basename、去除控制字符并截断到 255 字符（保留扩展名），
+  防止超长文件名与路径穿越写入导入记录或日志。
+- **截图候选**：`skipped` 统计实际命中重复而被跳过的行数，请求中不存在或未冲突的 `skippedClientIds`
+  不会虚增跳过数。
+- **账期起始日变更**：PATCH `/settings` 修改 `billingCycleStartDay` 时响应附带
+  `billingCycleNotice`，提示历史流水、统计、趋势与预算归属会按新起始日重新划分，
+  且已生成的预警事件不会自动重算。
 - **上传统计**：先看 `Content-Length` 快速拒绝，再按 256KB 分块读取，超限立即中断。
 - **脱敏**：拒识原文与日志都会遮蔽 11 位以上数字/长单号后再输出。
 
@@ -182,8 +209,11 @@ P2 状态机/一次性延期/相似度/无密钥降级。
   `409 MODULE_DISABLED`，前端据此跳 403 页；列表入口由前端隐藏。
 - **日均成本**：`dailyCost = price / max(1, daysSince)`，四舍五入到整数分；
   未填首次穿着日期时 `daysSince=1`；价格为 0 允许保存，日均成本为 0。
-- **图片去重**：前端本地计算 SHA-256 后传 `imageHash`；后端按哈希复用已有 `imageUrl`，
-  不重复存储同一张图。
+- **图片去重**：前端调用 `POST /wardrobe-items/image` 上传原图；服务端校验扩展名、大小
+  （默认 ≤5MB）与文件魔数（PNG/JPEG/WEBP，伪造内容返回 422），计算 SHA-256 并以哈希命名存储，
+  同内容两次上传返回同一 `imageUrl` 与 `imageHash`，不重复占用磁盘。
+- **劝阻响应 `persona`**：`POST /purchase-intents/{id}/persuasion` 在成功与所有降级分支
+  （无密钥/并发满/异常）都返回实际采用的 `persona`（未指定时取设置中的默认人设）。
 - **状态机**：`CREATED → COOLING_DOWN → DECIDED`；`DEFERRED` 只能延期一次；
   直接决策、重复决策、二次延期均返回 `409 INVALID_STATE_TRANSITION`。
 - **AI 劝阻**：密钥只读 `DEEPSEEK_API_KEY`；超时（默认 8s）、网络错误、无密钥都降级为
@@ -193,9 +223,11 @@ P2 状态机/一次性延期/相似度/无密钥降级。
 ## 未决事项（UNSPECIFIED 默认决策）
 
 1. 同一 `(source, external_id)` 的软删除记录再次导入时跳过（不复活），避免历史流水被意外改写。
-2. 跨月退款对在两个月各自剔除对应一侧：当月支出扣除原支出，次月不把退款计为收入。
+2. 总额法下退款对不再从统计中剔除：原始支出保留在总支出，退款金额计入总收入，
+   跨月退款同样按各自发生月份计入，`refundIncomeCount` 记录计入收入的退款笔数。
 3. 截图 OCR 在浏览器本地完成（前端职责），后端只接收已确认的候选流水并做弱指纹查重。
 4. 无法证明是退款的收入（商户不同且无退款语义）按普通收入计入 `income_cents`；
    如需人工确认，后续可扩展「疑似退款待确认」列表，而不是自动从统计中剔除。
-5. 单机自托管且未配置 `API_TOKEN` 时，接口按设计不鉴权；部署时必须绑定 `127.0.0.1`
-   或配置令牌，两者都不做就等同于把账本暴露给所有可达主机。
+5. 单机自托管且未配置 `API_TOKEN` 时，接口按设计不鉴权；启动护栏会拒绝非回环绑定，
+   如需在容器内监听 `0.0.0.0` 需显式设置 `ALLOW_INSECURE_BIND=1`（compose 已仅在宿主机映射
+   `127.0.0.1`，并默认注入该变量）。部署到局域网/公网前必须配置令牌。

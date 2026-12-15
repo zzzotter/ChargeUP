@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -61,6 +61,7 @@ def _to_transaction(model: TransactionModel) -> Transaction:
         category_id=model.category_id,
         category_source=CategorySource(model.category_source) if model.category_source else None,
         refund_of_transaction_id=model.refund_of_transaction_id,
+        is_duplicate=bool(getattr(model, "is_duplicate", False)),
         deleted_at=as_utc(model.deleted_at) if model.deleted_at else None,
         created_at=as_utc(model.created_at) if model.created_at else None,
         updated_at=as_utc(model.updated_at) if model.updated_at else None,
@@ -78,6 +79,7 @@ def _apply_transaction(model: TransactionModel, entity: Transaction) -> None:
     model.category_id = entity.category_id
     model.category_source = entity.category_source.value if entity.category_source else None
     model.refund_of_transaction_id = entity.refund_of_transaction_id
+    model.is_duplicate = bool(entity.is_duplicate)
     model.deleted_at = entity.deleted_at
     if entity.updated_at is not None:
         model.updated_at = entity.updated_at
@@ -164,7 +166,7 @@ def _to_user_settings(model: AppSettingsModel) -> UserSettings:
         module_wardrobe=model.module_wardrobe,
         module_intents=model.module_intents,
         module_feedback=model.module_feedback,
-        billing_cycle_start_day=model.billing_cycle_start_day,
+        billing_cycle_start_day=getattr(model, "billing_cycle_start_day", 1) or 1,
         updated_at=as_utc(model.updated_at) if model.updated_at else None,
     )
 
@@ -210,6 +212,7 @@ def _to_purchase_intent(model: PurchaseIntentModel) -> PurchaseIntent:
         cooling_ends_at=as_utc(model.cooling_ends_at) if model.cooling_ends_at else None,
         decision=Decision(model.decision) if model.decision else None,
         deferred_once=model.deferred_once,
+        version=getattr(model, "version", 0) or 0,
         created_at=as_utc(model.created_at) if model.created_at else None,
         updated_at=as_utc(model.updated_at) if model.updated_at else None,
     )
@@ -257,6 +260,32 @@ class SqlAlchemyTransactionRepository:
         model = self._session.scalar(stmt)
         return _to_transaction(model) if model else None
 
+    def get_many(
+        self, transaction_ids: Sequence[int], *, include_deleted: bool = False
+    ) -> list[Transaction]:
+        ids = [value for value in dict.fromkeys(transaction_ids) if value is not None]
+        if not ids:
+            return []
+        result: list[Transaction] = []
+        for index in range(0, len(ids), _CHUNK):
+            chunk = ids[index : index + _CHUNK]
+            stmt = select(TransactionModel).where(TransactionModel.id.in_(chunk))
+            if not include_deleted:
+                stmt = stmt.where(TransactionModel.deleted_at.is_(None))
+            result.extend(
+                _to_transaction(model) for model in self._session.scalars(stmt).all()
+            )
+        return result
+
+    def get_by_external_id(self, source: Source, external_id: str) -> Transaction | None:
+        model = self._session.scalar(
+            select(TransactionModel).where(
+                TransactionModel.source == source.value,
+                TransactionModel.external_id == external_id,
+            )
+        )
+        return _to_transaction(model) if model else None
+
     def update(self, transaction: Transaction) -> Transaction:
         if transaction.id is None:
             raise ValueError("更新交易必须带 id")
@@ -269,8 +298,12 @@ class SqlAlchemyTransactionRepository:
 
     def search(self, filters: TransactionFilter) -> tuple[list[Transaction], int]:
         conditions = []
-        if not filters.include_deleted:
+        if filters.deleted_only:
+            conditions.append(TransactionModel.deleted_at.is_not(None))
+        elif not filters.include_deleted:
             conditions.append(TransactionModel.deleted_at.is_(None))
+        if filters.duplicate_only:
+            conditions.append(TransactionModel.is_duplicate.is_(True))
         if filters.start:
             conditions.append(TransactionModel.occurred_at >= filters.start)
         if filters.end:
@@ -365,6 +398,23 @@ class SqlAlchemyTransactionRepository:
         )
         return [_to_transaction(model) for model in self._session.scalars(stmt).all()]
 
+    def list_in_ranges(
+        self,
+        ranges: Sequence[tuple[datetime, datetime]],
+        *,
+        include_deleted: bool = False,
+    ) -> list[Transaction]:
+        """一次查询覆盖多个时间区间（查重按天批量取数，避免 N+1）。"""
+        if not ranges:
+            return []
+        conditions = [and_(TransactionModel.occurred_at >= start, TransactionModel.occurred_at < end)
+                      for start, end in ranges]
+        stmt = select(TransactionModel).where(or_(*conditions))
+        if not include_deleted:
+            stmt = stmt.where(TransactionModel.deleted_at.is_(None))
+        stmt = stmt.order_by(TransactionModel.occurred_at.asc(), TransactionModel.id.asc())
+        return [_to_transaction(model) for model in self._session.scalars(stmt).all()]
+
     def existing_external_ids(self, source: Source, external_ids: Sequence[str]) -> set[str]:
         wanted = [value for value in dict.fromkeys(external_ids) if value]
         found: set[str] = set()
@@ -400,8 +450,11 @@ class SqlAlchemyCategoryRepository:
         model = self._session.get(CategoryModel, category_id)
         return _to_category(model) if model else None
 
-    def list(self) -> list[Category]:
-        models = self._session.scalars(select(CategoryModel).order_by(CategoryModel.id)).all()
+    def list(self, *, is_active: bool | None = None) -> list[Category]:
+        stmt = select(CategoryModel)
+        if is_active is not None:
+            stmt = stmt.where(CategoryModel.is_active.is_(is_active))
+        models = self._session.scalars(stmt.order_by(CategoryModel.id)).all()
         return [_to_category(model) for model in models]
 
     def find_by_name(self, name: str) -> Category | None:
@@ -565,15 +618,23 @@ class SqlAlchemyBudgetEventRepository:
                         )
                         if model is None:  # pragma: no cover
                             continue
-                        model.revoked_at = None
+                        reactivating = model.revoked_at is not None
+                        threshold_changed = model.threshold_bps != threshold
+                        if reactivating:
+                            model.revoked_at = None
+                        if reactivating or threshold_changed:
+                            # 并发插入冲突后的重读同样要按「新事件」重置已读
+                            model.read = False
                         model.spent_cents = spent_cents
                         model.threshold_bps = threshold
                     changed.append(_to_event(model))
                 else:
                     reactivating = model.revoked_at is not None
+                    threshold_changed = model.threshold_bps != threshold
                     if reactivating:
                         model.revoked_at = None
-                        # 重新越线视为新事件：重置已读，确保再次提醒
+                    if reactivating or threshold_changed:
+                        # 重新越线或阈值语义变化都视为新事件：重置已读，确保再次提醒
                         model.read = False
                     model.spent_cents = spent_cents
                     model.threshold_bps = threshold
@@ -668,6 +729,12 @@ class SqlAlchemyImportRecordRepository:
     def get(self, record_id: int) -> ImportRecord | None:
         model = self._session.get(ImportRecordModel, record_id)
         return _to_import_record(model) if model else None
+
+    def update_duration(self, record_id: int, duration_ms: int) -> None:
+        model = self._session.get(ImportRecordModel, record_id)
+        if model is not None:
+            model.duration_ms = duration_ms
+            self._session.flush()
 
     def search(self, *, limit: int, offset: int) -> tuple[list[ImportRecord], int]:
         total = int(

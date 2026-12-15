@@ -25,7 +25,12 @@ class CategoryDecision:
 def auto_categorize(uow: UnitOfWork, merchant: str, direction: Direction) -> CategoryDecision:
     if direction is Direction.TRANSFER:
         return CategoryDecision(None, None)
-    categories = {category.id: category for category in uow.categories.list() if category.id}
+    # 已停用分类不参与新的自动归类，也不在分类选择器中提供
+    categories = {
+        category.id: category
+        for category in uow.categories.list()
+        if category.id and category.is_active
+    }
     rules = [
         MatchRule(
             keyword=rule.keyword,
@@ -49,6 +54,8 @@ def resolve_category(
     merchant: str,
     category_id: int | None,
     direction: Direction,
+    *,
+    allow_inactive: bool = False,
 ) -> CategoryDecision:
     if category_id is None:
         return auto_categorize(uow, merchant, direction)
@@ -56,6 +63,9 @@ def resolve_category(
     category = uow.categories.get(category_id)
     if category is None:
         raise NotFoundError(f"分类 {category_id} 不存在")
+    # 停用分类不用于新增归类；但编辑历史记录时保留原分类（allow_inactive）不算新增归类
+    if not category.is_active and not allow_inactive:
+        raise ValidationError(f"分类「{category.name}」已停用，不能用于新的归类")
     if direction is Direction.TRANSFER:
         raise ValidationError("转账不参与收支分类，不能指定分类")
     if category.type.value != direction.value:

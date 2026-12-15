@@ -1,7 +1,7 @@
 """月度统计（SRS F-P0-03 / F-P0-05；本轮改为总额法）。
 
 统计口径（BE-07 / 文件一 §2.2）：
-1. 排除 direction = TRANSFER（转账 / 不计收支），转账笔数单独统计；
+1. 排除 direction = TRANSFER（转账 / 不计收支 / 从未扣款的关闭单），转账笔数单独统计；
 2. **总额法**：真实支出全额计入总支出（含后来被退款的订单），真实退款计入总收入，
    不再把「退款对」双方从统计里剔除；
 3. 净结余 = 总支出 − 总收入，表示用户实际承担的花费；
@@ -51,31 +51,58 @@ class MonthlyReport:
     refunded_expense_cents: int
     counted_transactions: int
     refund_pair_count: int
-    # 计入总收入那部分退款（Income 侧）的笔数与金额；旧字段名是「被剔除的退款笔数」
+    # 计入总收入的退款笔数（总额法下不再剔除退款）
     refund_income_count: int = 0
     transfer_count: int = 0
     by_category: tuple[CategorySlice, ...] = field(default_factory=tuple)
     daily: tuple[DailyPoint, ...] = field(default_factory=tuple)
 
+    @property
+    def refund_excluded_count(self) -> int:
+        """兼容旧字段名：语义为计入总收入的退款笔数。"""
+        return self.refund_income_count
+
+
+def _validate_start_day(start_day: int) -> int:
+    if isinstance(start_day, bool) or not isinstance(start_day, int) or not 1 <= start_day <= 28:
+        raise ValueError("账单起始日必须在 1 到 28 之间")
+    return start_day
+
 
 def period_bounds(
     period: str, tzinfo: ZoneInfo, start_day: int = 1
 ) -> tuple[datetime, datetime]:
-    """返回该账期（按用户时区）的 [起, 止) UTC 时间。
+    """返回账期（按用户时区）的 [起, 止) UTC 时间。
 
-    start_day = 1 时等价自然月；start_day = 15 时，2026-11 表示 [11-15, 12-15)。
+    period 主标识仍为 YYYY-MM；start_day=1 时等价于自然月，
+    否则为「本月起始日 至 下月起始日前一天」。
     """
     match = _PERIOD_RE.match(period or "")
     if not match:
         raise ValueError("period 必须为 YYYY-MM")
+    _validate_start_day(start_day)
     year, month = int(match.group(1)), int(match.group(2))
-    day = min(max(1, int(start_day)), 28)
-    start = datetime(year, month, day, tzinfo=tzinfo)
+    start = datetime(year, month, start_day, tzinfo=tzinfo)
     if month == 12:
-        end = datetime(year + 1, 1, day, tzinfo=tzinfo)
+        end = datetime(year + 1, 1, start_day, tzinfo=tzinfo)
     else:
-        end = datetime(year, month + 1, day, tzinfo=tzinfo)
+        end = datetime(year, month + 1, start_day, tzinfo=tzinfo)
     return as_utc(start), as_utc(end)
+
+
+def _period_days(period: str, start_day: int) -> list[date]:
+    """账期覆盖的本地自然日列表（与 period_bounds 的 [起, 止) 对齐）。"""
+    year, month = int(period[:4]), int(period[5:7])
+    current = date(year, month, start_day)
+    if month == 12:
+        end = date(year + 1, 1, start_day)
+    else:
+        end = date(year, month + 1, start_day)
+    days: list[date] = []
+    while current < end:
+        days.append(current)
+        current += timedelta(days=1)
+    return days
 
 
 def build_monthly_report(
@@ -87,13 +114,10 @@ def build_monthly_report(
     tzinfo: ZoneInfo,
     start_day: int = 1,
 ) -> MonthlyReport:
+    _validate_start_day(start_day)
     # 退款对只用来标注「这笔收入是退款」，不再参与剔除（总额法）
-    refund_income_ids = {
-        pair.refund_id for pair in refund_pairs if pair.refund_id is not None
-    }
-    refunded_expense_ids = {
-        pair.original_id for pair in refund_pairs if pair.original_id is not None
-    }
+    refund_ids = {pair.refund_id for pair in refund_pairs}
+    original_ids = {pair.original_id for pair in refund_pairs}
 
     expense_cents = 0
     income_cents = 0
@@ -111,17 +135,19 @@ def build_monthly_report(
             transfer_cents += txn.amount_cents
             transfer_count += 1
             continue
-
         if txn.direction is Direction.INCOME:
+            # 总额法：真实退款计入总收入，不再剔除配对双方
             income_cents += txn.amount_cents
-            if txn.id is not None and txn.id in refund_income_ids:
+            if (txn.id is not None and txn.id in refund_ids) or (
+                txn.refund_of_transaction_id is not None
+            ):
                 refund_cents += txn.amount_cents
                 refund_income_count += 1
             continue
 
         # 支出：总额法下全额计入，即使它后来被退款
         expense_cents += txn.amount_cents
-        if txn.id is not None and txn.id in refunded_expense_ids:
+        if txn.id is not None and txn.id in original_ids:
             refunded_expense_cents += txn.amount_cents
         counted += 1
         bucket = by_category.setdefault(txn.category_id, [0, 0])
@@ -147,13 +173,8 @@ def build_monthly_report(
         )
     slices.sort(key=lambda item: (-item.total_cents, item.category_name))
 
-    # 逐日趋势按账期边界展开（自定义起始日时不再是自然月）
-    start_utc, end_utc = period_bounds(period, tzinfo, start_day)
-    first_day = start_utc.astimezone(tzinfo).date()
-    last_day = end_utc.astimezone(tzinfo).date()
     points = []
-    for offset in range((last_day - first_day).days):
-        day = first_day + timedelta(days=offset)
+    for day in _period_days(period, start_day):
         totals = daily.get(day, [0, 0])
         points.append(DailyPoint(day=day, expense_cents=totals[0], expense_count=totals[1]))
 

@@ -11,7 +11,7 @@
 		}
 	}
 
-	# 衣橱图片（BE-04）：由 API 容器的 /uploads 静态目录同源提供
+	# 衣橱图片静态资源：与页面同源，由后端直接提供
 	handle /uploads/* {
 		reverse_proxy api:8000
 	}

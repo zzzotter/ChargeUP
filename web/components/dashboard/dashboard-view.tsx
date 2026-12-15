@@ -138,8 +138,8 @@ export function DashboardView() {
           tone: deltaRatio > 0 ? "text-warn-ink" : "text-mint-ink",
         };
 
-  // 预算：与预算页同一口径（支出口径见 dev-store.monthExpense）
-  const budgetAmount = budget?.amount ?? 0;
+  // 预算：与预算页同一口径（支出口径见 dev-store.monthExpense）；未设置时 amount 为 null
+  const budgetAmount = budget && budget.configured && budget.amount !== null ? budget.amount : 0;
   const spent = summary?.totalExpense ?? 0;
   const budgetRatio = budgetAmount > 0 ? spent / budgetAmount : 0;
   const warnLine = budget?.warnThreshold ?? 0.8;
@@ -155,7 +155,7 @@ export function DashboardView() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="仪表盘"
-        subtitle={`${periodRangeLabel(month, startDay)} · 支出、预算与分类分布`}
+        subtitle={`${periodRangeLabel(month, startDay)} · 支出剔除转账 · 退款计入收入 · 金额单位「分」`}
         action={
           <div className="flex flex-wrap items-center justify-end gap-2">
             <label className="flex items-center gap-1.5 rounded-sm border border-line bg-surface px-2 py-1.5 text-[10px] text-ink-2 focus-within:border-coral focus-within:ring-2 focus-within:ring-coral-100">
@@ -264,7 +264,9 @@ export function DashboardView() {
               <p className="nums mt-1 text-[22px] font-bold tracking-tight text-mint-ink">
                 {formatCents(summary.totalIncome)}
               </p>
-              <p className="mt-1 text-[9px] text-ink-4">含真实退款（总额法）</p>
+              <p className="mt-1 text-[9px] text-ink-4">
+                含 {summary.refundIncomeCount} 笔已关联退款（退款计入收入，原支出保留）
+              </p>
             </Card>
 
             <Card className="p-4">
@@ -302,7 +304,7 @@ export function DashboardView() {
             <Card>
               <CardHeader
                 title="近 6 个月支出趋势"
-                hint="总额法：退款计入收入"
+                hint="单系列，仅统计支出（转账不计入、退款不扣减）"
                 action={<Chip>单位：元</Chip>}
               />
               <div className="px-4 pb-3">

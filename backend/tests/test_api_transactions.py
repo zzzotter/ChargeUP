@@ -172,6 +172,12 @@ def test_screenshot_candidates(api_client):
                     "amount": 500,
                     "occurredAt": "2026-11-22T21:00:00+08:00",
                 },
+                {
+                    "clientId": "c3",
+                    "merchant": "被跳过的商户",
+                    "amount": 300,
+                    "occurredAt": "2026-11-22T22:00:00+08:00",
+                },
             ],
             "skippedClientIds": ["c3"],
         },
@@ -186,6 +192,112 @@ def test_screenshot_candidates(api_client):
     assert listed["total"] == 2
     assert {item["source"] for item in listed["items"]} == {"SCREENSHOT"}
     assert all(item["externalId"].startswith("SCR-") for item in listed["items"])
+
+
+def test_screenshot_skipped_counts_only_matched_rows(api_client):
+    response = api_client.post(
+        f"{BASE}/imports/screenshot-candidates",
+        json={
+            "rows": [
+                {
+                    "clientId": "c1",
+                    "merchant": "全家便利店",
+                    "amount": 1200,
+                    "occurredAt": "2026-11-22T20:00:00+08:00",
+                }
+            ],
+            "skippedClientIds": ["not-in-rows"],
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["created"] == 1
+    assert body["skipped"] == 0
+
+
+def test_idempotency_key_replays_same_transaction(api_client):
+    headers = {"Idempotency-Key": "double-click-1"}
+    payload = {
+        "merchant": "星巴克",
+        "amount": 3250,
+        "direction": "EXPENSE",
+        "occurredAt": "2026-11-20T12:00:00+08:00",
+        "note": "拿铁",
+    }
+    first = api_client.post(f"{BASE}/transactions", json=payload, headers=headers)
+    second = api_client.post(f"{BASE}/transactions", json=payload, headers=headers)
+    assert first.status_code == 201, first.text
+    assert second.status_code == 200, second.text
+    assert second.json()["id"] == first.json()["id"]
+    assert api_client.get(f"{BASE}/transactions").json()["total"] == 1
+
+    conflict = api_client.post(
+        f"{BASE}/transactions",
+        json={**payload, "amount": 3900},
+        headers=headers,
+    )
+    assert conflict.status_code == 409
+    assert conflict.json()["code"] == "CONFLICT"
+
+    without_key = api_client.post(f"{BASE}/transactions", json=payload)
+    assert without_key.status_code == 201
+    assert without_key.json()["id"] != first.json()["id"]
+
+
+def test_idempotency_key_rejects_replay_after_soft_delete(api_client):
+    headers = {"Idempotency-Key": "double-click-deleted"}
+    payload = {
+        "merchant": "星巴克",
+        "amount": 3250,
+        "direction": "EXPENSE",
+        "occurredAt": "2026-11-20T12:00:00+08:00",
+    }
+    first = api_client.post(f"{BASE}/transactions", json=payload, headers=headers)
+    assert first.status_code == 201, first.text
+    transaction_id = first.json()["id"]
+
+    deleted = api_client.delete(f"{BASE}/transactions/{transaction_id}")
+    assert deleted.status_code == 204
+
+    replay = api_client.post(f"{BASE}/transactions", json=payload, headers=headers)
+    assert replay.status_code == 409
+    assert replay.json()["code"] == "CONFLICT"
+    assert api_client.get(f"{BASE}/transactions/{transaction_id}").status_code == 404
+    assert api_client.get(f"{BASE}/transactions").json()["total"] == 0
+
+    # 从回收站恢复后，同一幂等键可以正常重放原交易
+    assert api_client.post(f"{BASE}/transactions/{transaction_id}/restore").status_code == 200
+    restored_replay = api_client.post(f"{BASE}/transactions", json=payload, headers=headers)
+    assert restored_replay.status_code == 200, restored_replay.text
+    assert restored_replay.json()["id"] == transaction_id
+
+
+def test_occurred_at_requires_timezone_and_reasonable_year(api_client):
+    assert create(api_client, occurred_at="2026-11-20T12:00:00").status_code == 422
+    assert create(api_client, occurred_at="1900-01-01T10:00:00+08:00").status_code == 422
+    assert create(api_client, occurred_at="2099-01-01T10:00:00+08:00").status_code == 422
+
+    created = create(api_client).json()
+    naive_patch = api_client.patch(
+        f"{BASE}/transactions/{created['id']}",
+        json={"occurredAt": "2026-11-21T12:00:00"},
+    )
+    assert naive_patch.status_code == 422
+
+    bad_row = api_client.post(
+        f"{BASE}/imports/screenshot-candidates",
+        json={
+            "rows": [
+                {
+                    "clientId": "c1",
+                    "merchant": "测试",
+                    "amount": 100,
+                    "occurredAt": "2026-11-22T20:00:00",
+                }
+            ]
+        },
+    )
+    assert bad_row.status_code == 422
 
 
 def test_batch_classify(api_client):

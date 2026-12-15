@@ -27,7 +27,7 @@ def test_import_is_idempotent(api_client):
     assert body["durationMs"] >= 0
 
     second = upload(api_client, "alipay.csv", content)
-    assert second.status_code == 201
+    assert second.status_code == 200
     assert second.json()["created"] == 0
     assert second.json()["duplicated"] == 5
     assert second.json()["recognized"] == 5
@@ -72,9 +72,27 @@ def test_bad_rows_are_reported_not_fatal(api_client):
     assert all("42000000000000000002" not in (item.get("raw") or "") for item in body["failures"])
 
 
+def test_import_rejects_out_of_range_dates(api_client):
+    content = (
+        "交易时间,金额(元),交易单号\n"
+        "1900-01-01 10:00:00,12.00,OLD-001\n"
+        "2099-01-01 10:00:00,13.00,FUTURE-001\n"
+        "2026-11-02 09:15:00,32.50,OK-001\n"
+    ).encode()
+    response = upload(api_client, "years.csv", content)
+    assert response.status_code == 201
+    body = response.json()
+    assert body["created"] == 1
+    assert body["failed"] == 2
+    assert len(body["failures"]) == 2
+    listed = api_client.get(f"{BASE}/transactions").json()
+    assert listed["total"] == 1
+    assert listed["items"][0]["externalId"] == "OK-001"
+
+
 def test_missing_header_is_reported(api_client):
     response = upload(api_client, "unknown.csv", b"foo,bar\n1,2\n")
-    assert response.status_code == 201
+    assert response.status_code == 200
     body = response.json()
     assert body["created"] == 0
     assert "表头" in body["failures"][0]["reason"]
@@ -101,3 +119,50 @@ def test_rejects_unsupported_filename(api_client):
 def test_rejects_manual_source(api_client):
     response = upload(api_client, "alipay.csv", ALIPAY_CSV.read_bytes(), source="MANUAL")
     assert response.status_code == 422
+
+
+def test_long_and_path_filename_is_sanitized(api_client):
+    long_name = "长" * 300 + ".csv"
+    response = upload(api_client, long_name, ALIPAY_CSV.read_bytes())
+    assert response.status_code == 201, response.text
+    stored = api_client.get(f"{BASE}/imports").json()["items"][0]["filename"]
+    assert len(stored) <= 255
+    assert stored.endswith(".csv")
+    assert stored == "长" * 251 + ".csv"
+
+    path_response = upload(api_client, "folder/sub/bill.csv", ALIPAY_CSV.read_bytes())
+    assert path_response.status_code == 200, path_response.text
+    history = api_client.get(f"{BASE}/imports").json()["items"]
+    assert history[0]["filename"] == "bill.csv"
+
+
+# ---------------------------------------------- BE-01 / BE-07 导入与总额法
+
+
+def test_import_links_partial_refund_and_uses_gross_statistics(api_client):
+    content = (
+        "交易时间,交易类型,交易对方,商品,收/支,金额(元),交易状态,交易单号\n"
+        "2026-11-02 09:15:00,即时到账交易,淘宝,卫衣,支出,100.00,交易成功,F1\n"
+        "2026-11-03 09:15:00,即时到账交易,淘宝,未扣款,支出,80.00,交易关闭,F2\n"
+        "2026-11-04 09:15:00,即时到账交易,淘宝,部分退款,收入,40.00,退款成功,F3\n"
+    ).encode()
+    response = upload(api_client, "refund.csv", content)
+    assert response.status_code == 201
+    assert response.json()["created"] == 3
+
+    items = api_client.get(f"{BASE}/transactions").json()["items"]
+    by_external = {item["externalId"]: item for item in items}
+    original = by_external["F1"]
+    closed = by_external["F2"]
+    refund = by_external["F3"]
+    assert closed["direction"] == "TRANSFER"
+    assert refund["direction"] == "INCOME"
+    assert refund["refundOfTransactionId"] == original["id"]
+    assert refund["status"] == "refund"
+
+    summary = api_client.get(f"{BASE}/stats/summary", params={"month": "2026-11"}).json()
+    assert summary["totalExpense"] == 10000
+    assert summary["totalIncome"] == 4000
+    assert summary["excludedRefundCount"] == 1
+    assert summary["excludedTransferCount"] == 1
+    assert summary["netBalance"] == 6000

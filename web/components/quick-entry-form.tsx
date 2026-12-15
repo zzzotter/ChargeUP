@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Check, Clock3, Receipt, TriangleAlert } from "lucide-react";
 
 import { Divider, FIELD, fieldClass } from "@/components/ui";
@@ -13,6 +13,13 @@ import { todayISO } from "@/lib/clock";
 import { formatCents, parseYuanToCents } from "@/lib/format";
 
 type Errors = { merchant?: string; amount?: string; date?: string };
+
+function nextIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `manual-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 export function QuickEntryForm() {
   // 归类选择器只列启用分类（FE-02）；名称展示仍走全量目录
@@ -33,6 +40,8 @@ export function QuickEntryForm() {
   const [pending, setPending] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [created, setCreated] = useState<Transaction | null>(null);
+  // 同一份表单内容的重试复用同一个幂等键，改动内容后重新生成（G4）
+  const idempotencyKeyRef = useRef<string | null>(null);
 
   const effectiveCategory = manualCategory
     ? categoryId
@@ -65,6 +74,7 @@ export function QuickEntryForm() {
   }, [merchant]);
 
   function touch() {
+    idempotencyKeyRef.current = null;
     setCreated(null);
     setSubmitError(null);
   }
@@ -82,16 +92,22 @@ export function QuickEntryForm() {
 
     setPending(true);
     setSubmitError(null);
+    const idempotencyKey = idempotencyKeyRef.current ?? nextIdempotencyKey();
+    idempotencyKeyRef.current = idempotencyKey;
     try {
-      const tx = await createTransaction({
-        merchant: merchant.trim(),
-        amount: cents,
-        direction,
-        occurredAt: `${date}T${time || "12:00"}:00+08:00`,
-        categoryId: effectiveCategory,
-        note: note.trim() || null,
-      });
+      const tx = await createTransaction(
+        {
+          merchant: merchant.trim(),
+          amount: cents,
+          direction,
+          occurredAt: `${date}T${time || "12:00"}:00+08:00`,
+          categoryId: effectiveCategory,
+          note: note.trim() || null,
+        },
+        { idempotencyKey },
+      );
       setCreated(tx);
+      idempotencyKeyRef.current = null;
       // 未分类会进收件箱，顺手刷新侧栏角标
       if (!tx.categoryId) refreshInbox();
       setMerchant("");

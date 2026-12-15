@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Header, Query, Response
 
 from app.application.dto import (
     BatchClassifyCommand,
@@ -108,9 +108,8 @@ def batch_soft_delete(
     payload: BatchSoftDeleteRequest,
     container: Container = Depends(get_container),
 ) -> BatchSoftDeleteRead:
-    return BatchSoftDeleteRead(
-        deleted=container.transactions.batch_soft_delete(tuple(payload.ids))
-    )
+    deleted = container.transactions.batch_soft_delete(payload.ids)
+    return BatchSoftDeleteRead(deleted=deleted)
 
 
 @router.post("/reclassify", response_model=ReclassifyResultRead, summary="重跑分类规则")
@@ -169,6 +168,12 @@ def list_transactions(
     ),
     direction: Direction | None = Query(default=None),
     q: str | None = Query(default=None, max_length=255, description="商户/备注模糊匹配"),
+    include_deleted: bool = Query(
+        default=False, alias="includeDeleted", description="是否包含已移入回收的记录"
+    ),
+    deleted_only: bool = Query(
+        default=False, alias="deletedOnly", description="仅返回已移入回收的记录（回收站）"
+    ),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100, alias="pageSize"),
     sort: str | None = Query(default=None, description="如 -occurredAt,-amount"),
@@ -176,7 +181,8 @@ def list_transactions(
 ) -> Page[TransactionRead]:
     start = end = None
     if month:
-        start, end = month_bounds(month, container.tz, container.period_start_day())
+        start_day = container.user_settings.get().billing_cycle_start_day
+        start, end = month_bounds(month, container.tz, start_day)
 
     # 前端筛选直接映射 URL 参数，空值用 ALL 表示不限
     source_value: Source | None = None
@@ -205,6 +211,8 @@ def list_transactions(
         direction=direction,
         source=source_value,
         keyword=q,
+        include_deleted=include_deleted,
+        deleted_only=deleted_only,
         sort=parse_sort(sort),
         limit=page_size,
         offset=(page - 1) * page_size,
@@ -214,10 +222,20 @@ def list_transactions(
 
 
 @router.post(
-    "", response_model=TransactionRead, status_code=201, summary="新建交易（快捷填写/手动）"
+    "",
+    response_model=TransactionRead,
+    status_code=201,
+    summary="新建交易（快捷填写/手动；支持 Idempotency-Key）",
 )
 def create_transaction(
     payload: TransactionInput,
+    response: Response,
+    idempotency_key: str | None = Header(
+        default=None,
+        alias="Idempotency-Key",
+        max_length=128,
+        description="可选幂等键，重复提交返回同一笔交易",
+    ),
     container: Container = Depends(get_container),
 ) -> TransactionRead:
     command = CreateTransactionCommand(
@@ -227,8 +245,12 @@ def create_transaction(
         merchant=payload.merchant,
         note=payload.note or "",
         category_id=payload.category_id,
+        idempotency_key=idempotency_key,
     )
-    return transaction_to_read(container.transactions.create(command), container.tz)
+    transaction, replayed = container.transactions.create_or_replay(command)
+    if replayed:
+        response.status_code = 200
+    return transaction_to_read(transaction, container.tz)
 
 
 @router.get("/{transaction_id}", response_model=TransactionRead, summary="交易详情")
@@ -258,6 +280,7 @@ def update_transaction(
         category_id=payload.category_id,
         clear_category=payload.clears_category,
         recategorize=payload.recategorize,
+        is_duplicate=payload.is_duplicate,
     )
     return transaction_to_read(
         container.transactions.update(transaction_id, command), container.tz

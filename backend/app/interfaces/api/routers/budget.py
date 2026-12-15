@@ -12,27 +12,24 @@ from app.interfaces.api.schemas import BudgetRead, BudgetUpsertRequest, budget_t
 router = APIRouter(prefix="/budget", tags=["预算"])
 
 _PERIOD_PATTERN = r"^\d{4}-(0[1-9]|1[0-2])$"
-# 前端预算页首次进入时没有已保存的预算，按开发桩默认值回填
-_DEFAULT_BUDGET_CENTS = 420_000
 
 
-@router.get("", response_model=BudgetRead, summary="读取预算与阈值（未设置返回默认值）")
+@router.get("", response_model=BudgetRead, summary="读取预算与阈值（未设置返回 configured=false）")
 def get_budget(
     month: str | None = Query(default=None, pattern=_PERIOD_PATTERN, description="YYYY-MM，默认当月"),
     container: Container = Depends(get_container),
 ) -> BudgetRead:
-    explicit = month is not None
     period = month or container.current_period()
     try:
         budget = container.budgets.get(period)
     except NotFoundError:
-        if explicit:
-            raise
-        budget = Budget(
-            period=period,
-            amount_cents=_DEFAULT_BUDGET_CENTS,
-            warn_bps=container.settings.warn_bps,
-            alert_bps=container.settings.alert_bps,
+        # 无论是否显式传入 month，未设置预算都统一返回「未设置」状态（N02）
+        return BudgetRead(
+            month=period,
+            amount=None,
+            warn_threshold=round(container.settings.warn_bps / 10000, 4),
+            alert_threshold=round(container.settings.alert_bps / 10000, 4),
+            configured=False,
         )
     return budget_to_read(budget)
 

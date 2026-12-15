@@ -36,6 +36,7 @@ def test_budget_roundtrip_and_thresholds(api_client):
         "amount": 100000,
         "warnThreshold": 0.8,
         "alertThreshold": 1.0,
+        "configured": True,
     }
 
     fetched = api_client.get(f"{BASE}/budget", params={"month": "2026-11"}).json()
@@ -91,8 +92,39 @@ def test_setting_budget_after_spending_backfills_events(api_client):
     assert [item["level"] for item in alerts["items"]] == ["WARN"]
 
 
-def test_missing_budget_returns_404(api_client):
-    assert api_client.get(f"{BASE}/budget", params={"month": "2025-01"}).status_code == 404
+def test_threshold_change_resets_read_alert(api_client):
+    set_budget(api_client)
+    create(api_client, 90000)
+    alert = api_client.get(f"{BASE}/alerts").json()["items"][0]
+    assert api_client.patch(f"{BASE}/alerts/{alert['id']}", json={"read": True}).status_code == 200
+
+    response = set_budget(api_client, warn_threshold=0.7)
+    assert response.status_code == 200
+    refreshed = api_client.get(f"{BASE}/alerts").json()["items"][0]
+    assert refreshed["threshold"] == 0.7
+    assert refreshed["read"] is False
+
+
+def test_missing_budget_for_explicit_month_returns_unconfigured(api_client):
+    response = api_client.get(f"{BASE}/budget", params={"month": "2025-01"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["month"] == "2025-01"
+    assert body["amount"] is None
+    assert body["configured"] is False
+    assert body["warnThreshold"] == 0.8
+    assert body["alertThreshold"] == 1.0
+
+
+def test_missing_budget_without_month_returns_unconfigured(api_client):
+    response = api_client.get(f"{BASE}/budget")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["amount"] is None
+    assert body["configured"] is False
+    assert body["warnThreshold"] == 0.8
+    assert body["alertThreshold"] == 1.0
+    assert len(body["month"]) == 7
 
 
 def test_invalid_thresholds_are_rejected(api_client):

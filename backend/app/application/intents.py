@@ -6,6 +6,8 @@ import re
 from collections.abc import Callable
 from datetime import datetime, tzinfo
 
+from sqlalchemy.orm.exc import StaleDataError
+
 from app.application.ai import PersuasionService
 from app.application.dto import (
     CreatePurchaseIntentCommand,
@@ -16,7 +18,7 @@ from app.application.dto import (
 from app.application.settings import SettingsService
 from app.domain.entities import PurchaseIntent, WardrobeItem
 from app.domain.enums import Decision, IntentStatus, Persona
-from app.domain.errors import NotFoundError, ValidationError
+from app.domain.errors import ConflictError, NotFoundError, ValidationError
 from app.domain.ports.clock import Clock
 from app.domain.ports.repositories import UnitOfWork
 from app.domain.time import as_utc
@@ -83,30 +85,39 @@ class PurchaseIntentService:
 
     def start_cooling(self, intent_id: int) -> PurchaseIntentView:
         now = self._clock.now()
-        with self._uow_factory() as uow:
-            intent = self._require(uow, intent_id)
-            intent.start_cooling(now, _COOLING_HOURS)
-            saved = uow.intents.update(intent)
-            uow.commit()
+        try:
+            with self._uow_factory() as uow:
+                intent = self._require(uow, intent_id)
+                intent.start_cooling(now, _COOLING_HOURS)
+                saved = uow.intents.update(intent)
+                uow.commit()
+        except StaleDataError as exc:
+            raise ConflictError("购买意图已被并发修改，请刷新后重试") from exc
         return self._to_view(saved, now)
 
     def defer(self, intent_id: int) -> PurchaseIntentView:
         now = self._clock.now()
-        with self._uow_factory() as uow:
-            intent = self._require(uow, intent_id)
-            intent.defer(now, _COOLING_HOURS)
-            saved = uow.intents.update(intent)
-            uow.commit()
+        try:
+            with self._uow_factory() as uow:
+                intent = self._require(uow, intent_id)
+                intent.defer(now, _COOLING_HOURS)
+                saved = uow.intents.update(intent)
+                uow.commit()
+        except StaleDataError as exc:
+            raise ConflictError("购买意图已被并发修改，请刷新后重试") from exc
         return self._to_view(saved, now)
 
     def decide(self, intent_id: int, raw_decision: str) -> PurchaseIntentView:
         now = self._clock.now()
         decision = _parse_decision(raw_decision)
-        with self._uow_factory() as uow:
-            intent = self._require(uow, intent_id)
-            intent.decide(decision, now, _COOLING_HOURS)
-            saved = uow.intents.update(intent)
-            uow.commit()
+        try:
+            with self._uow_factory() as uow:
+                intent = self._require(uow, intent_id)
+                intent.decide(decision, now, _COOLING_HOURS)
+                saved = uow.intents.update(intent)
+                uow.commit()
+        except StaleDataError as exc:
+            raise ConflictError("购买意图已被并发修改，请刷新后重试") from exc
         return self._to_view(saved, now)
 
     # ------------------------------------------------------------------ 相似度

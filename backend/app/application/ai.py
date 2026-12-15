@@ -81,6 +81,7 @@ class PersuasionService:
         if not self._config.enabled:
             return PersuasionResult(
                 text=_template_text(intent, persona, work_hours),
+                persona=persona,
                 degraded=True,
                 work_hours=work_hours,
             )
@@ -89,6 +90,7 @@ class PersuasionService:
             LOGGER.warning("AI 劝阻并发已达上限，降级为本地模板")
             return PersuasionResult(
                 text=_template_text(intent, persona, work_hours),
+                persona=persona,
                 degraded=True,
                 work_hours=work_hours,
             )
@@ -99,12 +101,15 @@ class PersuasionService:
             LOGGER.warning("AI 劝阻降级：%s", type(exc).__name__)
             return PersuasionResult(
                 text=_template_text(intent, persona, work_hours),
+                persona=persona,
                 degraded=True,
                 work_hours=work_hours,
             )
         finally:
             self._gate.release()
-        return PersuasionResult(text=text, degraded=False, work_hours=work_hours)
+        return PersuasionResult(
+            text=text, persona=persona, degraded=False, work_hours=work_hours
+        )
 
     def _call_deepseek(
         self,
@@ -113,6 +118,20 @@ class PersuasionService:
         work_hours: float | None,
         similar: list[SimilarItemView],
     ) -> str:
+        payload = self._build_payload(intent, persona, work_hours, similar)
+        body = self._post_chat(payload)
+        text = body["choices"][0]["message"]["content"].strip()
+        if not text:
+            raise ValueError("empty AI response")
+        return text
+
+    def _build_payload(
+        self,
+        intent: PurchaseIntent,
+        persona: Persona,
+        work_hours: float | None,
+        similar: list[SimilarItemView],
+    ) -> dict[str, Any]:
         facts = [
             f"物品：{intent.item_name}",
             f"价格：{intent.price_cents / 100:.2f} 元",
@@ -125,7 +144,7 @@ class PersuasionService:
             names = "、".join(item.name for item in similar[:3])
             facts.append(f"已有相似物品：{names}")
 
-        payload = {
+        return {
             "model": self._config.model,
             "messages": [
                 {
@@ -144,6 +163,8 @@ class PersuasionService:
             "max_tokens": 220,
             "stream": False,
         }
+
+    def _post_chat(self, payload: dict[str, Any]) -> dict[str, Any]:
         request = urllib.request.Request(
             f"{self._config.base_url}/chat/completions",
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -154,11 +175,7 @@ class PersuasionService:
             method="POST",
         )
         with urllib.request.urlopen(request, timeout=self._config.timeout_seconds) as response:
-            body: dict[str, Any] = json.loads(response.read().decode("utf-8"))
-        text = body["choices"][0]["message"]["content"].strip()
-        if not text:
-            raise ValueError("empty AI response")
-        return text
+            return json.loads(response.read().decode("utf-8"))
 
 
 def _work_hours(price_cents: int, hourly_rate_cents: int | None) -> float | None:

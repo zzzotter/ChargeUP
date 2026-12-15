@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from urllib.parse import urlsplit
 
 from app.domain.enums import (
     AlertLevel,
@@ -24,6 +25,21 @@ from app.domain.time import as_utc, now_utc
 _PERIOD_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 
 
+def validate_http_link(value: str | None) -> str | None:
+    """购买意图外链仅允许 http/https 且必须包含主机名，拒绝 javascript:/data: 等危险协议。"""
+    if value is None:
+        return None
+    candidate = value.strip()
+    if not candidate:
+        return None
+    if len(candidate) > 1024:
+        raise ValidationError("链接过长")
+    parsed = urlsplit(candidate)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        raise ValidationError("链接仅支持 http:// 或 https:// 地址")
+    return candidate
+
+
 @dataclass(slots=True)
 class Transaction:
     """交易。amount_cents 恒为非负整数分，收支方向由 direction 表达。"""
@@ -38,6 +54,7 @@ class Transaction:
     category_id: int | None = None
     category_source: CategorySource | None = None
     refund_of_transaction_id: int | None = None
+    is_duplicate: bool = False
     id: int | None = None
     deleted_at: datetime | None = None
     created_at: datetime | None = None
@@ -268,9 +285,12 @@ class UserSettings:
             self.persona = Persona(self.persona)
         if self.hourly_rate_cents is not None:
             self.hourly_rate_cents = require_positive_cents(self.hourly_rate_cents)
-        if not 1 <= int(self.billing_cycle_start_day) <= 28:
-            raise ValidationError("账单起始日需在 1–28 之间")
-        self.billing_cycle_start_day = int(self.billing_cycle_start_day)
+        if (
+            isinstance(self.billing_cycle_start_day, bool)
+            or not isinstance(self.billing_cycle_start_day, int)
+            or not 1 <= self.billing_cycle_start_day <= 28
+        ):
+            raise ValidationError("账单起始日必须在 1 到 28 之间")
 
     def modules(self) -> dict[str, bool]:
         return {
@@ -303,8 +323,12 @@ class WardrobeItem:
         if len(self.name) > 255:
             raise ValidationError("物品名称过长")
         self.price_cents = require_positive_cents(self.price_cents)
+        if self.purchased_at.tzinfo is None or self.purchased_at.utcoffset() is None:
+            raise ValidationError("购入时间必须包含时区偏移（例如 +08:00）")
         self.purchased_at = as_utc(self.purchased_at)
         if self.first_worn_at is not None:
+            if self.first_worn_at.tzinfo is None or self.first_worn_at.utcoffset() is None:
+                raise ValidationError("首次穿着时间必须包含时区偏移（例如 +08:00）")
             self.first_worn_at = as_utc(self.first_worn_at)
             if self.first_worn_at < self.purchased_at:
                 raise ValidationError("首次穿着日期不能早于购入日期")
@@ -344,6 +368,7 @@ class PurchaseIntent:
     cooling_ends_at: datetime | None = None
     decision: Decision | None = None
     deferred_once: bool = False
+    version: int = 0
     id: int | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
@@ -364,9 +389,7 @@ class PurchaseIntent:
         self.image_url = (self.image_url or "").strip() or None
         if self.image_url is not None and len(self.image_url) > 1024:
             raise ValidationError("图片地址过长")
-        self.link = (self.link or "").strip() or None
-        if self.link is not None and len(self.link) > 1024:
-            raise ValidationError("链接过长")
+        self.link = validate_http_link(self.link)
         self.reason = (self.reason or "").strip() or None
         if self.reason is not None and len(self.reason) > 2000:
             raise ValidationError("购买理由过长")

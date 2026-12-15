@@ -53,7 +53,9 @@ export function BudgetView() {
   const [notice, setNotice] = useState<Notice>(null);
 
   const hydrate = useCallback((config: Budget) => {
-    setAmount((config.amount / 100).toFixed(2));
+    setAmount(
+      config.configured && config.amount !== null ? (config.amount / 100).toFixed(2) : "",
+    );
     setWarn(String(Math.round(config.warnThreshold * 100)));
     setAlert(String(Math.round(config.alertThreshold * 100)));
     setErrors({});
@@ -90,8 +92,9 @@ export function BudgetView() {
   }, [load]);
 
   const spent = summary?.totalExpense ?? 0;
-  const budgetAmount = budget?.amount ?? 0;
-  const ratio = budgetAmount > 0 ? spent / budgetAmount : 0;
+  const budgetConfigured = budget !== null && budget.configured && budget.amount !== null;
+  const budgetAmount = budget !== null && budget.configured && budget.amount !== null ? budget.amount : 0;
+  const ratio = budgetConfigured && budgetAmount > 0 ? spent / budgetAmount : 0;
   const remaining = Math.max(0, budgetAmount - spent);
   const dailyAvailable = remaining / daysLeftInMonth(month, todayISO());
   const warnValue = budget?.warnThreshold ?? 0.8;
@@ -247,28 +250,36 @@ export function BudgetView() {
 
                 <div className="flex flex-col gap-1.5">
                   <span className="text-[9.5px] text-ink-3">当前进度</span>
-                  <div className="flex items-baseline gap-1.5">
-                    <span className="nums text-[15px] font-bold">{Math.round(ratio * 100)}%</span>
-                    <span className="text-[9.5px] text-ink-4">
-                      已用 {formatCents(spent)} / {formatCents(budgetAmount)}
+                  {budgetConfigured ? (
+                    <>
+                      <div className="flex items-baseline gap-1.5">
+                        <span className="nums text-[15px] font-bold">{Math.round(ratio * 100)}%</span>
+                        <span className="text-[9.5px] text-ink-4">
+                          已用 {formatCents(spent)} / {formatCents(budgetAmount)}
+                        </span>
+                      </div>
+                      <div className="relative mt-1 h-2 rounded-pill bg-sunken">
+                        <div
+                          className={cx("absolute inset-y-0 left-0 rounded-pill", barTone)}
+                          style={{ width: `${Math.min(ratio, 1) * 100}%` }}
+                        />
+                        <span
+                          className="absolute -top-1 h-4 w-px bg-warn-ink/60"
+                          style={{ left: `${Math.min(warnValue, 1) * 100}%` }}
+                          title={`预警线 ${Math.round(warnValue * 100)}%`}
+                        />
+                        <span
+                          className="absolute -top-1 h-4 w-px bg-alert-ink/60"
+                          style={{ left: `${Math.min(alertValue, 1) * 100}%` }}
+                          title={`告警线 ${Math.round(alertValue * 100)}%`}
+                        />
+                      </div>
+                    </>
+                  ) : (
+                    <span className="text-[10px] leading-relaxed text-ink-4">
+                      本月尚未设置预算，填写月度预算并保存后显示进度与预警线。
                     </span>
-                  </div>
-                  <div className="relative mt-1 h-2 rounded-pill bg-sunken">
-                    <div
-                      className={cx("absolute inset-y-0 left-0 rounded-pill", barTone)}
-                      style={{ width: `${Math.min(ratio, 1) * 100}%` }}
-                    />
-                    <span
-                      className="absolute -top-1 h-4 w-px bg-warn-ink/60"
-                      style={{ left: `${Math.min(warnValue, 1) * 100}%` }}
-                      title={`预警线 ${Math.round(warnValue * 100)}%`}
-                    />
-                    <span
-                      className="absolute -top-1 h-4 w-px bg-alert-ink/60"
-                      style={{ left: `${Math.min(alertValue, 1) * 100}%` }}
-                      title={`告警线 ${Math.round(alertValue * 100)}%`}
-                    />
-                  </div>
+                  )}
                 </div>
 
                 <label className="flex flex-col gap-1.5">
@@ -310,7 +321,7 @@ export function BudgetView() {
                 <Button
                   variant="ghost"
                   onClick={() => {
-                    setAmount("4200.00");
+                    // 不再回填占位预算金额（S2）；仅恢复默认阈值
                     setWarn("80");
                     setAlert("100");
                     setErrors({});
@@ -318,7 +329,7 @@ export function BudgetView() {
                   }}
                 >
                   <RotateCcw size={11} />
-                  恢复默认值
+                  重置默认阈值
                 </Button>
                 <span className="ml-auto text-[9px] text-ink-4">同一条线每个月只提醒一次</span>
               </div>
@@ -389,41 +400,47 @@ export function BudgetView() {
           <div className="flex flex-col gap-3">
             <Card className="p-4">
               <h3 className="mb-3 text-[11px] font-semibold text-ink-2">本月进度</h3>
-              <div className="flex flex-col items-center gap-3">
-                <div
-                  className="relative h-[104px] w-[104px] rounded-full"
-                  style={{
-                    background: `conic-gradient(${
-                      ratio >= alertValue
-                        ? "var(--color-alert)"
-                        : ratio >= warnValue
-                          ? "var(--color-warn)"
-                          : "var(--color-mint)"
-                    } 0 ${Math.min(ratio, 1) * 100}%, var(--color-sunken) ${Math.min(ratio, 1) * 100}% 100%)`,
-                  }}
-                >
-                  <div className="absolute inset-[13px] flex flex-col items-center justify-center rounded-full bg-canvas">
-                    <span className="nums text-[16px] font-bold">{Math.round(ratio * 100)}%</span>
-                    <span className="text-[8px] text-ink-4">已用 / 预算</span>
+              {budgetConfigured ? (
+                <div className="flex flex-col items-center gap-3">
+                  <div
+                    className="relative h-[104px] w-[104px] rounded-full"
+                    style={{
+                      background: `conic-gradient(${
+                        ratio >= alertValue
+                          ? "var(--color-alert)"
+                          : ratio >= warnValue
+                            ? "var(--color-warn)"
+                            : "var(--color-mint)"
+                      } 0 ${Math.min(ratio, 1) * 100}%, var(--color-sunken) ${Math.min(ratio, 1) * 100}% 100%)`,
+                    }}
+                  >
+                    <div className="absolute inset-[13px] flex flex-col items-center justify-center rounded-full bg-canvas">
+                      <span className="nums text-[16px] font-bold">{Math.round(ratio * 100)}%</span>
+                      <span className="text-[8px] text-ink-4">已用 / 预算</span>
+                    </div>
                   </div>
+                  <dl className="flex w-full flex-col gap-1.5 text-[9.5px]">
+                    <div className="flex items-center justify-between">
+                      <dt className="text-ink-4">剩余可用</dt>
+                      <dd className="nums font-semibold">{formatCents(remaining)}</dd>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <dt className="text-ink-4">剩余 {daysLeftInMonth(month, todayISO())} 天日均</dt>
+                      <dd className="nums font-semibold">{formatCents(Math.round(dailyAvailable))}</dd>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <dt className="text-ink-4">预警 / 告警</dt>
+                      <dd className="nums">
+                        {Math.round(warnValue * 100)}% / {Math.round(alertValue * 100)}%
+                      </dd>
+                    </div>
+                  </dl>
                 </div>
-                <dl className="flex w-full flex-col gap-1.5 text-[9.5px]">
-                  <div className="flex items-center justify-between">
-                    <dt className="text-ink-4">剩余可用</dt>
-                    <dd className="nums font-semibold">{formatCents(remaining)}</dd>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <dt className="text-ink-4">剩余 {daysLeftInMonth(month, todayISO())} 天日均</dt>
-                    <dd className="nums font-semibold">{formatCents(Math.round(dailyAvailable))}</dd>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <dt className="text-ink-4">预警 / 告警</dt>
-                    <dd className="nums">
-                      {Math.round(warnValue * 100)}% / {Math.round(alertValue * 100)}%
-                    </dd>
-                  </div>
-                </dl>
-              </div>
+              ) : (
+                <p className="py-6 text-center text-[10px] leading-relaxed text-ink-4">
+                  本月尚未设置预算。填写预算金额并保存后，这里会显示已用比例、剩余可用与日均。
+                </p>
+              )}
             </Card>
 
             <Card flat>

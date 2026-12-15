@@ -83,13 +83,14 @@ export function WardrobeCreateView() {
   const [saving, setSaving] = useState(false);
 
   const [imageHash, setImageHash] = useState<string | null>(null);
-  const [imageHashBusy, setImageHashBusy] = useState(false);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [imageHashBusy, setImageHashBusy] = useState(false);
   const [imageError, setImageError] = useState<string | null>(null);
   const [imageMessage, setImageMessage] = useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [duplicateOf, setDuplicateOf] = useState<WardrobeItem | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const uploadSeqRef = useRef(0);
 
   const [encouragement, setEncouragement] = useState(() => pickEncouragement());
   const [showEncouragement, setShowEncouragement] = useState(true);
@@ -139,6 +140,7 @@ export function WardrobeCreateView() {
 
   const handleImage = useCallback(
     async (file: File | null) => {
+      const seq = ++uploadSeqRef.current;
       setPreviewUrl(null);
       setImageHash(null);
       setImageUrl(null);
@@ -158,6 +160,7 @@ export function WardrobeCreateView() {
       try {
         // 先算本地哈希：上传还没完成就能提示「这张图和某件物品一样」
         const hash = await sha256Hex(file);
+        if (seq !== uploadSeqRef.current) return;
         setImageHash(hash);
         const matched = existing.find((item) => item.imageHash === hash) ?? null;
         setDuplicateOf(matched);
@@ -169,6 +172,7 @@ export function WardrobeCreateView() {
 
         // 真正把图片交给服务端，拿到可访问地址后随物品一起保存
         const uploaded = await uploadWardrobeImage(file);
+        if (seq !== uploadSeqRef.current) return;
         setImageUrl(uploaded.imageUrl);
         setImageHash(uploaded.imageHash);
         const matchedByServer =
@@ -179,15 +183,20 @@ export function WardrobeCreateView() {
             ? `这张图和「${matchedByServer.name}」一样，保存时会自动复用，不重复占用空间`
             : "图片已上传，保存时随物品一起记录",
         );
-      } catch {
+      } catch (err) {
+        if (seq !== uploadSeqRef.current) return;
         // 上传失败不阻塞建档：清掉地址，保留本地预览，用户可换一张或重试
         setImageUrl(null);
         setImageHash(null);
         setDuplicateOf(null);
         setImageMessage(null);
-        setImageError("图片上传失败，可以换一张或稍后重试；不带图片也能保存");
+        setImageError(
+          err instanceof ApiError
+            ? `图片上传失败：${err.message}`
+            : "图片上传失败，可以换一张或稍后重试；不带图片也能保存",
+        );
       } finally {
-        setImageHashBusy(false);
+        if (seq === uploadSeqRef.current) setImageHashBusy(false);
       }
     },
     [existing],
@@ -233,6 +242,11 @@ export function WardrobeCreateView() {
           mapped[fieldError.field.replace(/^body\./, "")] = fieldError.reason;
         }
         if (Object.keys(mapped).length > 0) setErrors(mapped);
+        const imageError = err.fieldErrors.find((fieldError) => {
+          const field = fieldError.field.replace(/^body\./, "");
+          return field === "imageUrl" || field === "imageHash" || field === "image";
+        });
+        if (imageError) setImageMessage(imageError.reason);
         setNotice({ tone: "err", text: err.message });
       } else {
         setNotice({ tone: "err", text: "保存失败，请稍后重试" });
@@ -254,7 +268,7 @@ export function WardrobeCreateView() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="物品建档"
-        subtitle="录入名称、价格与日期，随时看这件东西每天花多少钱"
+        subtitle="录入名称、价格与日期 · 图片上传后由服务端校验并按哈希去重"
         action={
           <Link
             href="/wardrobe"
@@ -393,14 +407,19 @@ export function WardrobeCreateView() {
                 {imageError ? (
                   <p className="text-alert-ink">{imageError}</p>
                 ) : imageHashBusy ? (
-                  <p className="text-ink-4">正在上传图片…</p>
+                  <p className="text-ink-4">正在上传并校验图片…</p>
                 ) : imageMessage ? (
                   <p className={duplicateOf ? "text-warn-ink" : "text-ink-4"}>{imageMessage}</p>
                 ) : (
                   <p className="text-ink-4">
-                    支持 jpg / png / webp，单张不超过 5MB。图片会上传到你的账本服务，同一张图不会重复占用空间。
+                    支持 jpg / png / webp，单张不超过 5MB。图片上传到服务端后按内容哈希去重存储。
                   </p>
                 )}
+                {imageHash ? (
+                  <p className="mt-1 break-all font-mono text-[8.5px] text-ink-4">
+                    sha256:{imageHash.slice(0, 16)}…
+                  </p>
+                ) : null}
               </div>
             </div>
           </div>
@@ -501,10 +520,10 @@ export function WardrobeCreateView() {
           ) : null}
 
           <Card>
-            <CardHeader title="本地优先" />
+            <CardHeader title="图片去重" />
             <p className="flex items-start gap-1.5 px-4 pb-3 text-[9px] leading-relaxed text-ink-4">
               <ShieldCheck size={11} className="mt-0.5 shrink-0 text-mint-ink" />
-              图片只保存在你自己的账本服务里，不会同步到任何第三方。
+              图片由服务端校验真实格式并计算 SHA-256，相同内容只存储一份；预览仅用于当前页面上传前查看。
             </p>
             <p className="px-4 pb-4 text-[9px] leading-relaxed text-ink-4">
               <Chip tone="lilac">可关闭</Chip>

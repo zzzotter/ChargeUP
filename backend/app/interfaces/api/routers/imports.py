@@ -1,10 +1,11 @@
-"""导入路由：账单文件（CSV/XLSX）导入、截图候选入账、导入历史与报告。"""
+"""导入路由：账单文件（CSV/XLSX/XLSM）导入、截图候选入账、导入历史与报告。"""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
 
 from app.application.dto import ScreenshotRow
+from app.application.imports import sanitize_import_filename
 from app.domain.enums import Direction, Source
 from app.domain.errors import ValidationError
 from app.interfaces.api.deps import Container, get_container
@@ -54,17 +55,21 @@ async def _read_limited(file: UploadFile, limit: int) -> bytes:
     "/csv",
     response_model=ImportReportRead,
     status_code=201,
-    summary="导入微信/支付宝账单（CSV / XLSX）",
+    summary="导入微信/支付宝账单（CSV / XLSX / XLSM）",
 )
 async def import_bill(
     request: Request,
-    file: UploadFile = File(..., description="微信/支付宝导出的 CSV 或 XLSX 文件"),
+    response: Response,
+    file: UploadFile = File(..., description="微信/支付宝导出的 CSV、XLSX 或 XLSM 文件"),
     source: Source | None = Form(default=None, description="显式指定来源，留空则按内容探测"),
     container: Container = Depends(get_container),
 ) -> ImportReportRead:
-    filename = file.filename or "upload.csv"
-    if not filename.lower().endswith(_ALLOWED_EXTENSIONS):
-        raise ValidationError("仅支持 .csv 或 .xlsx 文件")
+    filename = sanitize_import_filename(file.filename)
+    lower = filename.lower()
+    if lower.endswith(".xls") and not lower.endswith(".xlsx"):
+        raise ValidationError("不支持旧版 .xls 账单，请另存为 .xlsx、.xlsm 或 .csv 后重试")
+    if not lower.endswith(_ALLOWED_EXTENSIONS):
+        raise ValidationError("仅支持 .csv、.xlsx 或 .xlsm 文件")
     if source is not None and source not in _ALLOWED_SOURCES:
         raise ValidationError("source 仅支持 ALIPAY 或 WECHAT")
 
@@ -77,7 +82,11 @@ async def import_bill(
     if not content:
         raise ValidationError("文件内容为空")
 
-    return import_report_to_read(container.imports.import_bill(filename, content, source=source))
+    report = container.imports.import_bill(filename, content, source=source)
+    if report.created == 0:
+        # 无新增记录（全部失败或全部重复）按 200 返回，避免误报「已创建」
+        response.status_code = 200
+    return import_report_to_read(report)
 
 
 @router.post(
