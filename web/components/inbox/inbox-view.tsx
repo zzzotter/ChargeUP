@@ -27,6 +27,7 @@ import {
 import type { CategoryWithCount, Transaction } from "@/lib/api/types";
 import { SOURCE_LABEL } from "@/lib/dict";
 import { formatCents, formatTxTime } from "@/lib/format";
+import { selectableCategories } from "@/lib/category-select";
 import {
   guessKeyword,
   isPageFullySelected,
@@ -124,11 +125,9 @@ export function InboxView() {
     [checkedItems],
   );
   const availableCategories = useMemo(() => {
-    if (directions.size === 1) {
-      const [only] = [...directions];
-      return categories.filter((category) => category.type === only);
-    }
-    return categories;
+    // 归类选择器只列启用分类（FE-02）；勾选方向一致时再收窄到同类型
+    const [only] = directions.size === 1 ? [...directions] : [undefined];
+    return selectableCategories(categories, { type: only });
   }, [categories, directions]);
 
   // 换页或换勾选后，已选分类若不在可选范围就清空，避免提交非法组合

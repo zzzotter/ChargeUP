@@ -20,6 +20,7 @@ import {
 import { ApiError, createWardrobeItem, listWardrobeItems } from "@/lib/api/client";
 import type { CategoryWithCount, WardrobeItem } from "@/lib/api/types";
 import { useCategories } from "@/lib/categories";
+import { selectableCategories } from "@/lib/category-select";
 import { todayISO } from "@/lib/clock";
 import { dismissFeedback, feedbackEnabled, isFeedbackDismissed } from "@/lib/feedback";
 import { formatCents, parseYuanToCents } from "@/lib/format";
@@ -62,7 +63,8 @@ export function WardrobeCreateView() {
   const categories = useCategories();
 
   const expenseCategories = useMemo<CategoryWithCount[]>(
-    () => categories.filter((item) => item.type === "EXPENSE"),
+    // 建档归类只列启用分类（FE-02）
+    () => selectableCategories(categories, { type: "EXPENSE" }),
     [categories],
   );
 

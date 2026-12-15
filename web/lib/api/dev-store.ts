@@ -65,15 +65,17 @@ type CategoryRecord = {
   type: CategoryType;
   tone: CategoryTone;
   isBuiltin: boolean;
+  /** 停用状态：停用后不参与新建归类的选择器，历史记录仍显示名称（FE-02） */
+  isActive: boolean;
 };
 
 const CATEGORIES: CategoryRecord[] = [
-  { id: "food", name: "餐饮", type: "EXPENSE", tone: "coral", isBuiltin: true },
-  { id: "transport", name: "交通", type: "EXPENSE", tone: "mint", isBuiltin: true },
-  { id: "shopping", name: "购物", type: "EXPENSE", tone: "lilac", isBuiltin: true },
-  { id: "home", name: "居住", type: "EXPENSE", tone: "default", isBuiltin: true },
-  { id: "fun", name: "娱乐", type: "EXPENSE", tone: "default", isBuiltin: true },
-  { id: "salary", name: "工资", type: "INCOME", tone: "mint", isBuiltin: true },
+  { id: "food", name: "餐饮", type: "EXPENSE", tone: "coral", isBuiltin: true, isActive: true },
+  { id: "transport", name: "交通", type: "EXPENSE", tone: "mint", isBuiltin: true, isActive: true },
+  { id: "shopping", name: "购物", type: "EXPENSE", tone: "lilac", isBuiltin: true, isActive: true },
+  { id: "home", name: "居住", type: "EXPENSE", tone: "default", isBuiltin: true, isActive: true },
+  { id: "fun", name: "娱乐", type: "EXPENSE", tone: "default", isBuiltin: true, isActive: true },
+  { id: "salary", name: "工资", type: "INCOME", tone: "mint", isBuiltin: true, isActive: true },
 ];
 
 type RuleRecord = {
@@ -135,6 +137,7 @@ function toCategoryWithCount(record: CategoryRecord): CategoryWithCount {
     type: record.type,
     tone: record.tone,
     isBuiltin: record.isBuiltin,
+    isActive: record.isActive,
     ruleCount: RULES.filter((rule) => rule.categoryId === record.id).length,
     transactionCount: DB.filter((tx) => tx.categoryId === record.id && !tx.deletedAt).length,
   };
@@ -369,6 +372,7 @@ export function createCategory(input: { name: string; type: CategoryType }): Cat
     type: input.type,
     tone: TONES[CATEGORIES.length % TONES.length],
     isBuiltin: false,
+    isActive: true,
   };
   CATEGORIES.push(record);
   return toCategoryWithCount(record);
@@ -383,6 +387,13 @@ export function renameCategory(id: string, name: string): CategoryWithCount {
     throw new StoreError(409, "DUPLICATE_RESOURCE", "同类型下已存在同名分类");
 
   record.name = next;
+  return toCategoryWithCount(record);
+}
+
+/** 停用 / 启用（FE-02）：内置分类只能停用，不能删除 */
+export function setCategoryActive(id: string, isActive: boolean): CategoryWithCount {
+  const record = assertCategory(id);
+  record.isActive = isActive;
   return toCategoryWithCount(record);
 }
 

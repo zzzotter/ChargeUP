@@ -7,6 +7,7 @@ import { Segmented } from "@/components/segmented";
 import { Button, Card } from "@/components/ui";
 import type { LedgerFilters, TxDirection, TxSource } from "@/lib/api/types";
 import { useCategories } from "@/lib/categories";
+import { isCategoryActive, selectableCategories } from "@/lib/category-select";
 import { SOURCE_LABEL } from "@/lib/dict";
 
 type SourceFilter = TxSource | "ALL";
@@ -37,6 +38,8 @@ export function LedgerFilterBar({
 }) {
   const [keyword, setKeyword] = useState(value.keyword);
   const categories = useCategories();
+  // 筛选是「看历史」：停用分类仍可筛（并标注已停用），不作为新建归类入口（FE-02）
+  const categoryOptions = selectableCategories(categories, { includeInactive: true });
 
   // 重置时同步输入框
   useEffect(() => {
@@ -85,9 +88,10 @@ export function LedgerFilterBar({
           className="appearance-none rounded-sm border border-line bg-surface py-1.5 pl-2.5 pr-6 text-[10px] text-ink-2 outline-none focus:border-coral focus:ring-2 focus:ring-coral-100"
         >
           <option value="ALL">全部分类</option>
-          {categories.map((category) => (
+          {categoryOptions.map((category) => (
             <option key={category.id} value={category.id}>
               {category.name}
+              {isCategoryActive(category) ? "" : "（已停用）"}
             </option>
           ))}
           <option value="NONE">未分类</option>

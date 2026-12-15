@@ -8,14 +8,16 @@ import { Divider, FIELD, fieldClass } from "@/components/ui";
 import { useInboxCount } from "@/components/inbox-count";
 import { ApiError, createTransaction, suggestCategory } from "@/lib/api/client";
 import type { CategorySuggestion, Transaction } from "@/lib/api/types";
-import { useCategories, nameOf } from "@/lib/categories";
+import { useActiveCategories, useCategories, nameOf } from "@/lib/categories";
 import { todayISO } from "@/lib/clock";
 import { formatCents, parseYuanToCents } from "@/lib/format";
 
 type Errors = { merchant?: string; amount?: string; date?: string };
 
 export function QuickEntryForm() {
-  const categories = useCategories();
+  // 归类选择器只列启用分类（FE-02）；名称展示仍走全量目录
+  const categories = useActiveCategories();
+  const allCategories = useCategories();
   const { refresh: refreshInbox } = useInboxCount();
   const [merchant, setMerchant] = useState("");
   const [amount, setAmount] = useState("");
@@ -302,7 +304,7 @@ export function QuickEntryForm() {
             <Check size={11} className="mt-0.5 shrink-0" />
             <span>
               已记入账本：{created.merchant} · {formatCents(created.amount)} ·{" "}
-              {nameOf(categories, created.categoryId) ?? "未分类"} ·{" "}
+              {nameOf(allCategories, created.categoryId) ?? "未分类"} ·{" "}
               {created.occurredAt.slice(5, 16).replace("T", " ")}
               <Link href="/ledger" className="ml-1.5 underline decoration-dotted underline-offset-2">
                 去账本查看
@@ -331,7 +333,7 @@ export function QuickEntryForm() {
               </p>
               <p className="mt-0.5 truncate text-[9px] text-ink-4">
                 {(date || "——").slice(5)} {time || "12:00"} ·{" "}
-                {nameOf(categories, effectiveCategory) ?? "未分类"} · MANUAL
+                {nameOf(allCategories, effectiveCategory) ?? "未分类"} · MANUAL
               </p>
             </div>
             <span

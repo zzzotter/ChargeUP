@@ -140,6 +140,48 @@ export function ButtonLink({
   );
 }
 
+/* ---------------------------------------------------------------- 开关 */
+
+/**
+ * 开关（P17「开关切换即保存，无需二次确认」）。
+ * 用于分类停用/启用（FE-02）等二元状态，避免用「删除」表达可逆操作。
+ */
+export function Switch({
+  checked,
+  onChange,
+  label,
+  disabled = false,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  /** 无障碍名称，如「停用 餐饮」 */
+  label: string;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={cx(
+        "relative inline-flex h-3.5 w-6 shrink-0 items-center rounded-pill border transition-colors",
+        checked ? "border-coral bg-coral" : "border-line bg-sunken",
+        disabled && "pointer-events-none opacity-50",
+      )}
+    >
+      <span
+        className={cx(
+          "h-2.5 w-2.5 rounded-full bg-surface shadow-1 transition-transform",
+          checked ? "translate-x-[11px]" : "translate-x-[2px]",
+        )}
+      />
+    </button>
+  );
+}
+
 /* ---------------------------------------------------------------- 标签 */
 
 const CHIP_VARIANTS = {

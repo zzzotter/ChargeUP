@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 
 import { Segmented } from "@/components/segmented";
@@ -14,6 +14,7 @@ import {
   ErrorState,
   PageHeader,
   Skeleton,
+  Switch,
   cx,
 } from "@/components/ui";
 import {
@@ -25,9 +26,12 @@ import {
   listCategories,
   listRules,
   renameCategory,
+  setCategoryActive,
   testRule,
 } from "@/lib/api/client";
 import type { CategoryRule, CategoryType, CategoryWithCount, RuleTestResult } from "@/lib/api/types";
+import { invalidateCategories } from "@/lib/categories";
+import { selectableCategories } from "@/lib/category-select";
 
 type Status = "loading" | "ready" | "error";
 type Notice = { tone: "ok" | "err"; text: string } | null;
@@ -72,7 +76,11 @@ export function CategoriesView() {
       const [cats, nextRules] = await Promise.all([listCategories(), listRules()]);
       setCategories(cats);
       setRules(nextRules);
-      setRuleCategoryId((prev) => prev || (cats[0]?.id ?? ""));
+      // 规则目标分类只列启用项；当前选中的分类被停用后自动回落到第一个可用分类
+      const selectable = selectableCategories(cats);
+      setRuleCategoryId((prev) =>
+        selectable.some((category) => category.id === prev) ? prev : (selectable[0]?.id ?? ""),
+      );
       setStatus("ready");
       setError(null);
     } catch (err) {
@@ -90,6 +98,8 @@ export function CategoriesView() {
     setNotice(null);
     try {
       const result = await action();
+      // 分类目录有变化：让快捷填写 / 账本筛选等页面的分类缓存失效
+      invalidateCategories();
       setNotice({ tone: "ok", text: success(result) });
       await load(true);
       return true;
@@ -124,8 +134,35 @@ export function CategoriesView() {
     if (ok) setEditingId(null);
   }
 
+  /** 停用 / 启用：内置分类不可删除，可逆操作统一用开关表达（FE-02） */
+  async function handleToggleActive(category: CategoryWithCount, next: boolean) {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const updated = await setCategoryActive(category.id, next);
+      invalidateCategories();
+      const kept =
+        !next && updated.transactionCount > 0
+          ? `，${updated.transactionCount} 笔历史记录的名称不变`
+          : "";
+      setNotice({
+        tone: "ok",
+        text: next
+          ? `已启用「${updated.name}」，可以重新用于归类`
+          : `已停用「${updated.name}」，它不再出现在归类选择器${kept}`,
+      });
+      await load(true);
+    } catch (err) {
+      setNotice({ tone: "err", text: err instanceof ApiError ? err.message : "操作失败" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const visibleCategories = categories.filter((item) => item.type === type);
   const categoryName = (id: string) => categories.find((item) => item.id === id)?.name ?? "—";
+  // 规则目标分类是「新建归类」入口，只列启用项
+  const ruleCategories = useMemo(() => selectableCategories(categories), [categories]);
 
   return (
     <div className="flex flex-col gap-4">
@@ -217,12 +254,18 @@ export function CategoriesView() {
               {visibleCategories.map((category) => (
                 <li
                   key={category.id}
-                  className="flex items-center gap-2 border-b border-line-soft py-2 last:border-b-0"
+                  className="border-b border-line-soft py-2 last:border-b-0"
                 >
-                  <span className={cx("h-1.5 w-1.5 shrink-0 rounded-full", TONE_DOT[category.tone])} />
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={cx(
+                        "h-1.5 w-1.5 shrink-0 rounded-full",
+                        TONE_DOT[category.tone],
+                        !category.isActive && "opacity-40",
+                      )}
+                    />
 
-                  {editingId === category.id ? (
-                    <>
+                    {editingId === category.id ? (
                       <input
                         autoFocus
                         value={editName}
@@ -233,76 +276,113 @@ export function CategoriesView() {
                         }}
                         className="min-w-0 flex-1 rounded-sm border border-line bg-surface px-1.5 py-1 text-[10px] outline-none focus:border-coral"
                       />
-                      <button
-                        type="button"
-                        onClick={() => void handleRename(category.id)}
-                        className="text-[9.5px] text-mint-ink underline decoration-dotted underline-offset-2"
+                    ) : (
+                      <span
+                        className={cx(
+                          "min-w-0 flex-1 truncate text-[11px]",
+                          !category.isActive && "text-ink-3",
+                        )}
                       >
-                        保存
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setEditingId(null)}
-                        className="text-[9.5px] text-ink-4 underline decoration-dotted underline-offset-2"
-                      >
-                        取消
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <span className="min-w-0 flex-1 truncate text-[11px]">{category.name}</span>
-                      <span className="shrink-0 text-[9px] text-ink-4">{category.ruleCount} 条规则</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingId(category.id);
-                          setEditName(category.name);
-                        }}
-                        className="shrink-0 text-[9.5px] text-ink-3 underline decoration-dotted underline-offset-2 hover:text-ink-2"
-                      >
-                        编辑
-                      </button>
-                      {!category.isBuiltin ? (
-                        confirmId === category.id ? (
-                          <span className="flex shrink-0 items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const ok = await run(
-                                  () => deleteCategory(category.id),
-                                  () => `已删除分类「${category.name}」`,
-                                );
-                                setConfirmId(null);
-                                if (ok) setEditingId(null);
-                              }}
-                              className="text-[9.5px] font-semibold text-alert-ink"
-                            >
-                              确认
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmId(null)}
-                              className="text-[9.5px] text-ink-4"
-                            >
-                              取消
-                            </button>
-                          </span>
-                        ) : (
+                        {category.name}
+                      </span>
+                    )}
+
+                    {editingId === category.id ? null : (
+                      <Switch
+                        checked={category.isActive}
+                        label={`${category.isActive ? "停用" : "启用"} ${category.name}`}
+                        disabled={busy}
+                        onChange={(next) => void handleToggleActive(category, next)}
+                      />
+                    )}
+                  </div>
+
+                  <div className="mt-1 flex items-center gap-1.5 pl-3.5 text-[9px] text-ink-4">
+                    <span>{category.ruleCount} 条规则</span>
+                    {category.isBuiltin ? (
+                      <span className="rounded-pill border border-line px-1.5 py-0.5">内置</span>
+                    ) : null}
+                    {!category.isActive ? (
+                      <span className="font-semibold text-warn-ink">已停用</span>
+                    ) : null}
+
+                    <span className="ml-auto flex shrink-0 items-center gap-2">
+                      {editingId === category.id ? (
+                        <>
                           <button
                             type="button"
-                            aria-label={`删除 ${category.name}`}
-                            onClick={() => setConfirmId(category.id)}
-                            className="shrink-0 text-ink-4 hover:text-alert-ink"
+                            onClick={() => void handleRename(category.id)}
+                            className="text-[9.5px] text-mint-ink underline decoration-dotted underline-offset-2"
                           >
-                            <Trash2 size={11} />
+                            保存
                           </button>
-                        )
-                      ) : null}
-                    </>
-                  )}
+                          <button
+                            type="button"
+                            onClick={() => setEditingId(null)}
+                            className="text-[9.5px] text-ink-4 underline decoration-dotted underline-offset-2"
+                          >
+                            取消
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingId(category.id);
+                              setEditName(category.name);
+                            }}
+                            className="text-[9.5px] text-ink-3 underline decoration-dotted underline-offset-2 hover:text-ink-2"
+                          >
+                            编辑
+                          </button>
+                          {!category.isBuiltin ? (
+                            confirmId === category.id ? (
+                              <span className="flex shrink-0 items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const ok = await run(
+                                      () => deleteCategory(category.id),
+                                      () => `已删除分类「${category.name}」`,
+                                    );
+                                    setConfirmId(null);
+                                    if (ok) setEditingId(null);
+                                  }}
+                                  className="text-[9.5px] font-semibold text-alert-ink"
+                                >
+                                  确认
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmId(null)}
+                                  className="text-[9.5px] text-ink-4"
+                                >
+                                  取消
+                                </button>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                aria-label={`删除 ${category.name}`}
+                                onClick={() => setConfirmId(category.id)}
+                                className="shrink-0 text-ink-4 hover:text-alert-ink"
+                              >
+                                <Trash2 size={11} />
+                              </button>
+                            )
+                          ) : null}
+                        </>
+                      )}
+                    </span>
+                  </div>
                 </li>
               ))}
             </ul>
+
+            <p className="mt-1 text-[9px] leading-relaxed text-ink-4">
+              内置分类不可删除；停用后它不再出现在归类选择器里，历史记录的名称与统计保持不变，随时可以重新启用。
+            </p>
           </div>
         </Card>
 
@@ -338,7 +418,7 @@ export function CategoriesView() {
                   aria-label="规则目标分类"
                   className="rounded-sm border border-line bg-surface px-2 py-1.5 text-[10px] text-ink-2 outline-none focus:border-coral focus:ring-2 focus:ring-coral-100"
                 >
-                  {categories.map((category) => (
+                  {ruleCategories.map((category) => (
                     <option key={category.id} value={category.id}>
                       {category.name}
                     </option>
@@ -359,6 +439,11 @@ export function CategoriesView() {
                   添加
                 </Button>
               </div>
+              {status === "ready" && ruleCategories.length === 0 ? (
+                <p className="text-[9px] text-warn-ink">
+                  所有分类都已停用：先在上方启用一个分类，才能继续沉淀关键词规则。
+                </p>
+              ) : null}
 
               <Divider />
 

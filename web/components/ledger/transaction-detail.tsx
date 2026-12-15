@@ -28,6 +28,7 @@ import {
   updateTransaction,
 } from "@/lib/api/client";
 import type { CategoryWithCount, Transaction } from "@/lib/api/types";
+import { isCategoryActive, selectableCategories } from "@/lib/category-select";
 import { SOURCE_LABEL, STATUS_META, categoryName } from "@/lib/dict";
 import { formatCents, joinOccurredAt, parseYuanToCents, splitOccurredAt } from "@/lib/format";
 
@@ -92,6 +93,10 @@ export function TransactionDetail({ id }: { id: string }) {
   }, [id, hydrate, reloadKey]);
 
   const isTransfer = tx?.direction === "TRANSFER";
+  // 选择器只列启用分类；当前值若已停用仍要保留，否则下拉框会显示成别的分类（FE-02）
+  const categoryOptions = selectableCategories(categories, { keepIds: [categoryId] });
+  const currentCategoryInactive =
+    categoryId !== null && !isCategoryActive(categories.find((item) => item.id === categoryId) ?? {});
 
   async function handleSave() {
     if (!tx) return;
@@ -290,13 +295,18 @@ export function TransactionDetail({ id }: { id: string }) {
                 className="w-full rounded-sm border border-line bg-surface px-2.5 py-2 text-[12px] text-ink outline-none focus:border-coral"
               >
                 <option value="NONE">未分类（进收件箱）</option>
-                {categories.map((category) => (
+                {categoryOptions.map((category) => (
                   <option key={category.id} value={category.id}>
                     {category.name}
+                    {isCategoryActive(category) ? "" : "（已停用）"}
                   </option>
                 ))}
               </select>
-              <span className="text-[9px] text-ink-4">改为未分类会重新进入待分类收件箱</span>
+              <span className="text-[9px] text-ink-4">
+                {currentCategoryInactive
+                  ? "该分类已停用：不再出现在归类选择器，但这条历史记录仍保留它"
+                  : "改为未分类会重新进入待分类收件箱"}
+              </span>
             </div>
 
             <label className="flex flex-col gap-1.5">

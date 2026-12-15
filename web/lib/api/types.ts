@@ -25,6 +25,8 @@ export type CategoryWithCount = {
   type: CategoryType;
   tone: CategoryTone;
   isBuiltin: boolean;
+  /** 停用状态：停用后不参与新建归类，历史交易仍显示原分类名（FE-02） */
+  isActive: boolean;
   ruleCount: number;
   transactionCount: number;
 };

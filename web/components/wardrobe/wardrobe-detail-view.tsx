@@ -28,6 +28,7 @@ import {
 } from "@/lib/api/client";
 import type { WardrobeItem } from "@/lib/api/types";
 import { nameOf, useCategories } from "@/lib/categories";
+import { isCategoryActive, selectableCategories } from "@/lib/category-select";
 import { dismissFeedback, feedbackEnabled, isFeedbackDismissed } from "@/lib/feedback";
 import { formatCents, parseYuanToCents } from "@/lib/format";
 import { isModuleEnabled, useModules } from "@/lib/modules";
@@ -78,8 +79,9 @@ export function WardrobeDetailView({ id }: { id: string }) {
   }, []);
 
   const expenseCategories = useMemo(
-    () => categories.filter((category) => category.type === "EXPENSE"),
-    [categories],
+    // 归类选择器只列启用分类；物品当前所属分类若已停用，仍保留在选项里（FE-02）
+    () => selectableCategories(categories, { type: "EXPENSE", keepIds: [categoryId] }),
+    [categories, categoryId],
   );
 
   const hydrate = useCallback((record: WardrobeItem) => {
@@ -317,6 +319,7 @@ export function WardrobeDetailView({ id }: { id: string }) {
                 {expenseCategories.map((category) => (
                   <option key={category.id} value={category.id}>
                     {category.name}
+                    {isCategoryActive(category) ? "" : "（已停用）"}
                   </option>
                 ))}
               </select>

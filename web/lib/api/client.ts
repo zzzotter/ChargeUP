@@ -301,6 +301,17 @@ export function renameCategory(id: string, name: string): Promise<CategoryWithCo
   });
 }
 
+/**
+ * 停用 / 启用分类（FE-02，§5.4）：PATCH `/categories/{id}` 提交 `isActive`。
+ * 内置分类不可物理删除，只能停用；停用后不再出现在归类选择器，历史记录名称不变。
+ */
+export function setCategoryActive(id: string, isActive: boolean): Promise<CategoryWithCount> {
+  return request<CategoryWithCount>(`/categories/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ isActive }),
+  });
+}
+
 export function deleteCategory(id: string): Promise<void> {
   return request<void>(`/categories/${id}`, { method: "DELETE" });
 }
