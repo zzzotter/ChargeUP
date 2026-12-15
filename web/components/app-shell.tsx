@@ -4,12 +4,15 @@ import { usePathname } from "next/navigation";
 import { InboxCountProvider, useInboxCount } from "@/components/inbox-count";
 import { MobileTabBar } from "@/components/mobile-tab-bar";
 import { SideNav } from "@/components/side-nav";
+import { PeriodProvider } from "@/lib/period-context";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   return (
-    <InboxCountProvider>
-      <AppShellInner>{children}</AppShellInner>
-    </InboxCountProvider>
+    <PeriodProvider>
+      <InboxCountProvider>
+        <AppShellInner>{children}</AppShellInner>
+      </InboxCountProvider>
+    </PeriodProvider>
   );
 }
 

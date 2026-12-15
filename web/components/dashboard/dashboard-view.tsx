@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowRight, CalendarDays, PenLine, RefreshCw, TriangleAlert } from "lucide-react";
 
 import { CategoryDonut, sliceColor } from "@/components/charts/category-donut";
@@ -36,9 +36,10 @@ import type {
   Transaction,
   TrendPoint,
 } from "@/lib/api/types";
-import { currentMonth } from "@/lib/clock";
 import { nameOf, useCategories } from "@/lib/categories";
 import { formatCents, formatTxTime } from "@/lib/format";
+import { isPeriod } from "@/lib/period";
+import { usePeriod } from "@/lib/period-context";
 
 type Status = "loading" | "ready" | "error";
 const RECENT_LIMIT = 5;
@@ -46,7 +47,10 @@ const RECENT_LIMIT = 5;
 export function DashboardView() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const month = searchParams.get("month") ?? currentMonth();
+  // 账期来自全局状态（FE-05）；URL 里的 ?month= 优先，用于分享链接与刷新
+  const { month: periodMonth, setMonth: setPeriodMonth } = usePeriod();
+  const monthParam = searchParams.get("month");
+  const month = isPeriod(monthParam) ? monthParam : periodMonth;
 
   const [status, setStatus] = useState<Status>("loading");
   const [error, setError] = useState<string | null>(null);
@@ -59,8 +63,11 @@ export function DashboardView() {
   const [budget, setBudget] = useState<Budget | null>(null);
   const [alerts, setAlerts] = useState<AlertEvent[]>([]);
   const [reloadKey, setReloadKey] = useState(0);
+  /** 账期快速切换时丢弃过期响应，避免旧月份的数据盖住新月份（FE-05） */
+  const loadSeq = useRef(0);
 
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     setStatus("loading");
     try {
       const [nextSummary, nextTrend, nextSlices, page, nextBudget, alertPage] = await Promise.all([
@@ -79,6 +86,7 @@ export function DashboardView() {
         getBudget(),
         listAlerts({ month, pageSize: 10 }),
       ]);
+      if (loadSeq.current !== seq) return;
       setSummary(nextSummary);
       setTrend(nextTrend);
       setSlices(nextSlices);
@@ -88,6 +96,7 @@ export function DashboardView() {
       setStatus("ready");
       setError(null);
     } catch (err) {
+      if (loadSeq.current !== seq) return;
       setStatus("error");
       setError(err instanceof ApiError ? err.message : "加载失败");
     }
@@ -97,7 +106,13 @@ export function DashboardView() {
     void load();
   }, [load, reloadKey]);
 
+  // 分享链接 / 刷新带进来的账期，采纳为全局账期，之后导航不再被重置
+  useEffect(() => {
+    if (isPeriod(monthParam) && monthParam !== periodMonth) setPeriodMonth(monthParam);
+  }, [monthParam, periodMonth, setPeriodMonth]);
+
   function changeMonth(next: string) {
+    if (isPeriod(next)) setPeriodMonth(next);
     router.replace(next ? `/?month=${next}` : "/", { scroll: false });
   }
 

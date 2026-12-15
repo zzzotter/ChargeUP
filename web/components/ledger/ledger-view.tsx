@@ -8,8 +8,9 @@ import { TransactionTable, type LoadStatus } from "@/components/ledger/transacti
 import { ButtonLink, Card, CardHeader, Divider, PageHeader } from "@/components/ui";
 import { ApiError, getMonthSummary, listTransactions } from "@/lib/api/client";
 import type { LedgerFilters, MonthSummary, TxDirection, TxPage, TxSource } from "@/lib/api/types";
-import { currentMonth } from "@/lib/clock";
 import { formatCents } from "@/lib/format";
+import { isPeriod } from "@/lib/period";
+import { usePeriod } from "@/lib/period-context";
 
 const PAGE_SIZE = 10;
 const ALL_MONTHS = "all";
@@ -21,12 +22,14 @@ type UrlPatch = Partial<Record<"month" | "source" | "direction" | "category" | "
 export function LedgerView() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  // 账期共用全局状态（FE-05）：URL 上的 ?month= 优先（分享/刷新），否则用全局账期
+  const { month: periodMonth, setMonth: setPeriodMonth } = usePeriod();
 
   const monthParam = searchParams.get("month");
   const sourceParam = searchParams.get("source") as (TxSource | "ALL") | null;
   const directionParam = searchParams.get("direction") as (TxDirection | "ALL") | null;
   const filters: LedgerFilters = {
-    month: monthParam === ALL_MONTHS ? "" : (monthParam ?? currentMonth()),
+    month: monthParam === ALL_MONTHS ? "" : isPeriod(monthParam) ? monthParam : periodMonth,
     source: sourceParam && VALID_SOURCES.includes(sourceParam) ? sourceParam : "ALL",
     categoryId: searchParams.get("category") ?? "ALL",
     keyword: searchParams.get("q") ?? "",
@@ -41,6 +44,8 @@ export function LedgerView() {
   const [errorText, setErrorText] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
+  const { month, source, categoryId, keyword, direction } = filters;
+
   /** 所有筛选与分页都写进 URL，刷新/分享可复现 */
   const applyUrl = useCallback(
     (patch: UrlPatch, resetPage = true) => {
@@ -50,16 +55,22 @@ export function LedgerView() {
         else next.set(key, value);
       }
       if (resetPage) next.delete("page");
+      // 账期一旦确定就写进 URL：复制地址给别人，看到的是同一个账期（FE-05）
+      if (month && !next.get("month")) next.set("month", month);
       const query = next.toString();
       router.replace(query ? `/ledger?${query}` : "/ledger", { scroll: false });
     },
-    [router, searchParams],
+    [router, searchParams, month],
   );
 
   const handleFilterChange = useCallback(
     (patch: Partial<LedgerFilters>) => {
       const urlPatch: UrlPatch = {};
-      if (patch.month !== undefined) urlPatch.month = patch.month || ALL_MONTHS;
+      if (patch.month !== undefined) {
+        urlPatch.month = patch.month || ALL_MONTHS;
+        // 选了具体账期就同步到全局状态，之后切页面仍停在这个账期
+        if (isPeriod(patch.month)) setPeriodMonth(patch.month);
+      }
       if (patch.source !== undefined) urlPatch.source = patch.source === "ALL" ? null : patch.source;
       if (patch.direction !== undefined)
         urlPatch.direction = patch.direction === "ALL" ? null : patch.direction;
@@ -68,10 +79,13 @@ export function LedgerView() {
       if (patch.keyword !== undefined) urlPatch.q = patch.keyword.trim() || null;
       applyUrl(urlPatch);
     },
-    [applyUrl],
+    [applyUrl, setPeriodMonth],
   );
 
-  const { month, source, categoryId, keyword, direction } = filters;
+  // 分享链接 / 刷新带进来的账期，采纳为全局账期（FE-05）
+  useEffect(() => {
+    if (isPeriod(monthParam) && monthParam !== periodMonth) setPeriodMonth(monthParam);
+  }, [monthParam, periodMonth, setPeriodMonth]);
 
   useEffect(() => {
     let alive = true;

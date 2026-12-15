@@ -5,6 +5,8 @@ import { NotebookPen } from "lucide-react";
 
 import { isActive, NAV_GROUPS } from "@/lib/nav";
 import { isModuleEnabled, useModules } from "@/lib/modules";
+import { usePeriod } from "@/lib/period-context";
+import { withPeriod } from "@/lib/period";
 
 export function SideNav({
   pathname,
@@ -14,6 +16,8 @@ export function SideNav({
   inboxCount?: number | null;
 }) {
   const modules = useModules();
+  // 导航链接带上当前账期：从仪表盘切到账本，看到的还是同一个账期（FE-05）
+  const { month } = usePeriod();
   // P1/P2 关闭时整块隐藏入口；分组内全部隐藏则连标题一起收起
   const groups = NAV_GROUPS.map((group) => ({
     ...group,
@@ -46,7 +50,7 @@ export function SideNav({
               return (
                 <Link
                   key={item.href}
-                  href={item.href}
+                  href={withPeriod(item.href, month)}
                   className={[
                     "flex items-center gap-2 rounded-sm px-3 py-2 text-xs transition-colors",
                     active

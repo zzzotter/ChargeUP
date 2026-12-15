@@ -2,8 +2,11 @@
 
 import Link from "next/link";
 import { isActive, MOBILE_TABS } from "@/lib/nav";
+import { usePeriod } from "@/lib/period-context";
+import { withPeriod } from "@/lib/period";
 
 export function MobileTabBar({ pathname }: { pathname: string }) {
+  const { month } = usePeriod();
   return (
     <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
       <ul className="flex items-stretch justify-around">
@@ -13,7 +16,7 @@ export function MobileTabBar({ pathname }: { pathname: string }) {
           return (
             <li key={item.href} className="flex-1">
               <Link
-                href={item.href}
+                href={withPeriod(item.href, month)}
                 className={[
                   "flex flex-col items-center gap-1 py-2 text-[10px]",
                   active ? "font-semibold text-ink" : "text-ink-4",
