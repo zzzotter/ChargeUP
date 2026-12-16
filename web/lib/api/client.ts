@@ -35,11 +35,11 @@ import type {
   UserSettings,
   WardrobeImageUpload,
   WardrobeItem,
-  WardrobeImageUpload,
   WardrobeQuery,
 } from "@/lib/api/types";
 // 显式相对路径 + .ts 扩展：Node 原生 test runner 直接跑 TS 时需要（同 lib/wardrobe.ts）
 import { resolveAssetPath } from "../asset-url.ts";
+import type { ScreenshotCandidate, ScreenshotSubmitResult } from "../screenshot/types.ts";
 
 /**
  * 唯一的 HTTP 出口（对应设计基线 §7.2）。
@@ -577,4 +577,33 @@ export function generatePersuasion(id: string, persona: Persona): Promise<Persua
     { method: "POST", body: JSON.stringify({ persona }) },
     { timeoutMs: 12_000 },
   );
+}
+
+/* ------------------------------------------------------------ 截图识别（本地 OCR） */
+
+/**
+ * 提交截图候选：保留的行进入 rows，被用户跳过的编号进入 skippedClientIds。
+ * 后端逐行校验、查重并入库，返回创建 / 跳过 / 失败统计。
+ */
+export function submitScreenshotCandidates(
+  candidates: ScreenshotCandidate[],
+): Promise<ScreenshotSubmitResult> {
+  const rows = candidates
+    .filter((candidate) => candidate.keep)
+    .map((candidate) => ({
+      clientId: candidate.clientId,
+      merchant: candidate.merchant,
+      amount: candidate.amount,
+      direction: candidate.direction,
+      occurredAt: candidate.occurredAt,
+      note: candidate.note || null,
+    }));
+  const skippedClientIds = candidates
+    .filter((candidate) => !candidate.keep)
+    .map((candidate) => candidate.clientId);
+
+  return request<ScreenshotSubmitResult>("/imports/screenshot-candidates", {
+    method: "POST",
+    body: JSON.stringify({ rows, skippedClientIds }),
+  });
 }

@@ -1,0 +1,3 @@
+# pnpm 11 构建脚本审批：tesseract.js 的 postinstall 仅为赞助提示，有意不执行
+allowBuilds:
+  tesseract.js: false

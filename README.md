@@ -7,8 +7,28 @@ ChargeUP/
 ├─ web/       Next.js 16 前端（页面、组件、API 客户端）
 ├─ backend/   FastAPI 后端（六边形架构，P0 核心记账）
 ├─ api/       OpenAPI 契约草案（第 5 天交付，前后端对接基准）
+├─ ChargeUP-deploy/  Docker 一键部署包（推荐的快速启动方式，见下）
 └─ docs/      页面清单、用户流程、线框等交付文档
 ```
+
+## 快速开始（推荐：Docker 一键启动，无需分别配置前后端）
+
+适合所有成员在自己电脑上把整套系统跑起来（Windows / macOS / Linux 均可）。
+
+1. 安装并启动 Docker Desktop：<https://www.docker.com/products/docker-desktop/>
+2. 在本仓库的 `ChargeUP-deploy/` 目录启动：
+   - **Windows**：双击 `start.bat`（首次会生成 `.env`，把 `POSTGRES_PASSWORD` 改成强密码并保存，再次双击）
+   - **手动方式（通用）**：
+     ```powershell
+     cd ChargeUP-deploy
+     cp .env.example .env      # 编辑 .env，至少修改 POSTGRES_PASSWORD
+     docker compose up -d --build
+     ```
+3. 浏览器打开 <http://127.0.0.1:8080>：前后端已同源接通，无需处理 CORS。
+4. 停止：在 `ChargeUP-deploy` 执行 `docker compose down`（数据保留）；Windows 可双击 `stop.bat`。
+
+> 完整说明（启动后冒烟检查、数据备份、局域网共享、常见问题）见 [`ChargeUP-deploy/README.md`](ChargeUP-deploy/README.md)。
+> 国内网络构建慢？`.env.example` 已内置 pip / npm 镜像源，按部署包 README 操作即可。
 
 ## 后端（backend/）
 

@@ -4,7 +4,7 @@
 FROM node:24-bookworm-slim AS deps
 WORKDIR /app
 RUN npm install -g pnpm@11.28.5
-COPY web/package.json web/pnpm-lock.yaml ./
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 ARG NPM_REGISTRY=https://registry.npmjs.org
 RUN pnpm install --frozen-lockfile --registry ${NPM_REGISTRY}
 

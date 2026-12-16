@@ -18,9 +18,9 @@ const ENTRIES = [
     title: "截图识别",
     description: "上传账单列表截图，在这台设备上识别，图片不会上传；识别结果逐条校对后入账。",
     chips: ["最多 8 张", "PNG / JPG", "图片不外传"],
-    href: null,
-    action: null,
-    status: "即将开放",
+    href: "/import/screenshot",
+    action: "开始识别",
+    status: null,
   },
   {
     icon: PenLine,

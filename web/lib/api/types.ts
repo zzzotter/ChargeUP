@@ -110,8 +110,6 @@ export type MonthSummary = {
   refundIncomeCount: number;
   /** @deprecated 过渡别名，与 refundIncomeCount 同值 */
   excludedRefundCount: number;
-  /** 净结余 = 总支出 − 总收入；为负数表示这个账期净赚 */
-  netBalance: number;
 };
 
 export type NewTransactionInput = {

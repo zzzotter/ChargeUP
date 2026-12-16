@@ -1075,7 +1075,6 @@ function validateWardrobeInput(
       details.push({ field: "imageUrl", reason: "图片地址仅支持站内 /uploads/ 路径或 https:// 链接" });
     }
   }
-  }
 
   if (details.length > 0) {
     throw new StoreError(422, "VALIDATION_ERROR", "字段校验失败", details);
