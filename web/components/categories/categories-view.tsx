@@ -27,6 +27,7 @@ import {
   listRules,
   renameCategory,
   setCategoryActive,
+  setRuleActive,
 } from "@/lib/api/client";
 import type { CategoryRule, CategoryType, CategoryWithCount } from "@/lib/api/types";
 import { invalidateCategories } from "@/lib/categories";
@@ -147,6 +148,26 @@ export function CategoriesView() {
         text: next
           ? `已启用「${updated.name}」，可以重新用于归类`
           : `已停用「${updated.name}」，它不再出现在归类选择器${kept}`,
+      });
+      await load(true);
+    } catch (err) {
+      setNotice({ tone: "err", text: err instanceof ApiError ? err.message : "操作失败" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** 启用 / 停用规则（FE-5）：内置规则不可删除，用开关表达；停用后不再参与自动归类 */
+  async function handleToggleRule(rule: CategoryRule, next: boolean) {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const updated = await setRuleActive(rule.id, next);
+      setNotice({
+        tone: "ok",
+        text: next
+          ? `已启用规则「${updated.keyword}」，会重新参与自动归类`
+          : `已停用规则「${updated.keyword}」，它不再参与自动归类，可随时恢复`,
       });
       await load(true);
     } catch (err) {
@@ -462,11 +483,25 @@ export function CategoriesView() {
                     key={rule.id}
                     className="flex items-center gap-2 border-b border-line-soft py-1.5 text-[10.5px] last:border-b-0"
                   >
-                    <span className="min-w-0 flex-1 truncate">{rule.keyword}</span>
+                    <span
+                      className={cx(
+                        "min-w-0 flex-1 truncate",
+                        !rule.isActive && "text-ink-3 line-through",
+                      )}
+                    >
+                      {rule.keyword}
+                    </span>
                     <Chip>{categoryName(rule.categoryId)}</Chip>
                     <Chip tone={rule.source === "USER" ? "coral" : "default"}>
                       {rule.source === "USER" ? "用户" : "内置"}
                     </Chip>
+                    {!rule.isActive ? <Chip tone="warn">已停用</Chip> : null}
+                    <Switch
+                      checked={rule.isActive}
+                      label={`${rule.isActive ? "停用" : "启用"}规则 ${rule.keyword}`}
+                      disabled={busy}
+                      onChange={(next) => void handleToggleRule(rule, next)}
+                    />
                     {rule.source === "USER" ? (
                       <button
                         type="button"
@@ -484,6 +519,9 @@ export function CategoriesView() {
                   </li>
                 ))}
               </ul>
+              <p className="mt-1 text-[9px] leading-relaxed text-ink-4">
+                停用后这条规则不再参与自动归类，可随时重新启用；已归好类的历史账目不受影响。
+              </p>
             </div>
           </Card>
 

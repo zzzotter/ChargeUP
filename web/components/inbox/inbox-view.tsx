@@ -295,8 +295,8 @@ export function InboxView() {
             NOTICE_TONE[notice.tone],
           )}
         >
-          <span>{notice.text}</span>
-          <span className="flex items-center gap-1.5">
+          <span className="min-w-0 break-words">{notice.text}</span>
+          <span className="flex flex-wrap items-center gap-1.5">
             {lastClassify && notice.undo ? (
               <Button
                 variant="tiny"
@@ -321,8 +321,8 @@ export function InboxView() {
         </div>
       ) : null}
 
-      <div className="grid items-start gap-3 lg:grid-cols-[1fr_320px]">
-        <Card>
+      <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <Card className="min-w-0">
           <CardHeader
             title="待分类"
             hint={
@@ -334,7 +334,9 @@ export function InboxView() {
             }
             action={
               <>
-                <Chip>按日期倒序</Chip>
+                <span className="hidden sm:inline-flex">
+                  <Chip>按日期倒序</Chip>
+                </span>
                 {status === "ready" && items.length > 0 ? (
                   <button
                     type="button"
@@ -518,7 +520,7 @@ export function InboxView() {
           ) : null}
 
           {status === "ready" && total > 0 ? (
-            <footer className="flex items-center justify-between gap-2 border-t border-line-soft px-3 py-2 text-[9.5px] text-ink-4">
+            <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft px-3 py-2 text-[9.5px] text-ink-4">
               <span>{`第 ${page} / ${lastPage} 页 · 每页 ${PAGE_SIZE} 笔`}</span>
               <span className="flex items-center gap-1.5">
                 <Button
@@ -540,7 +542,7 @@ export function InboxView() {
           ) : null}
         </Card>
 
-        <div className="flex flex-col gap-3">
+        <div className="flex min-w-0 flex-col gap-3">
           <Card>
             <CardHeader
               title="归类操作"
@@ -579,7 +581,7 @@ export function InboxView() {
                   {singleChecked ? (
                     <>
                       <div className="flex items-center justify-between gap-2">
-                        <p className="truncate text-[11px] font-semibold">
+                        <p className="min-w-0 truncate text-[11px] font-semibold">
                           {singleChecked.merchant}
                         </p>
                         <span className="nums shrink-0 text-[11px] font-semibold">

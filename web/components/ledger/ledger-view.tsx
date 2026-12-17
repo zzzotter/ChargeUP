@@ -155,6 +155,7 @@ export function LedgerView() {
           onRetry={() => setReloadKey((key) => key + 1)}
           onPageChange={(next) => applyUrl({ page: next > 1 ? String(next) : null }, false)}
           onClearFilters={() => router.replace("/ledger", { scroll: false })}
+          onDeleted={() => setReloadKey((key) => key + 1)}
         />
         <MonthSummary summary={summary} month={month} startDay={startDay} />
       </div>
@@ -172,14 +173,19 @@ function MonthSummary({
   startDay: number;
 }) {
   const rows = [
-    { label: "支出", value: summary ? formatCents(summary.totalExpense) : "—", tone: "" },
+    { label: "总支出", value: summary ? formatCents(summary.totalExpense) : "—", tone: "" },
     {
-      label: "收入",
+      label: "实际花费",
+      value: summary ? formatCents(summary.actualExpense) : "—",
+      tone: "",
+    },
+    {
+      label: "总收入",
       value: summary ? formatCents(summary.totalIncome) : "—",
       tone: "text-mint-ink",
     },
     {
-      label: "净结余",
+      label: "净流出",
       value: summary ? formatCents(summary.netBalance) : "—",
       tone: summary && summary.netBalance < 0 ? "text-mint-ink" : "",
     },
@@ -213,7 +219,7 @@ function MonthSummary({
           <span className="nums font-semibold">{summary ? `${summary.excludedTransferCount} 笔` : "—"}</span>
         </div>
         <p className="mt-1 text-[9px] leading-relaxed text-ink-4">
-          总额法：支出与收入全额列报，退款计入收入
+          总额法：总支出含已退款原单，退款计入收入；净流出 = 总支出 − 总收入
         </p>
       </div>
     </Card>

@@ -36,6 +36,8 @@ export type CategoryRule = {
   keyword: string;
   categoryId: string;
   source: RuleSource;
+  /** 启用状态：停用后不再参与自动归类，可随时恢复（12.17 FE-5） */
+  isActive: boolean;
 };
 
 export type Transaction = {
@@ -102,7 +104,7 @@ export type MonthSummary = {
   /** 消费口径实际花费：支出减去归集到原单的全部实际退款（预算/预警基数） */
   actualExpense: number;
   totalIncome: number;
-  /** 净额 = 总支出 − 总收入（与后端 netBalance 一致） */
+  /** 净流出（现金流口径；字段名沿用 netBalance）= 总支出 − 总收入；仅用于展示，不参与预算 */
   netBalance: number;
   uncategorized: number;
   duplicate: number;

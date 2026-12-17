@@ -78,12 +78,12 @@ export function CardHeader({
   action?: ReactNode;
 }) {
   return (
-    <div className="flex items-center justify-between gap-2 px-4 pb-2.5 pt-3.5">
-      <h2 className="text-[12px] font-semibold">
+    <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-2.5 pt-3.5">
+      <h2 className="min-w-0 text-[12px] font-semibold">
         {title}
         {hint ? <span className="ml-1.5 text-[10px] font-normal text-ink-4">{hint}</span> : null}
       </h2>
-      {action ? <div className="flex shrink-0 items-center gap-1.5">{action}</div> : null}
+      {action ? <div className="flex min-w-0 flex-wrap items-center gap-1.5">{action}</div> : null}
     </div>
   );
 }

@@ -351,6 +351,14 @@ export function deleteRule(id: string): Promise<void> {
   return request<void>(`/category-rules/${id}`, { method: "DELETE" });
 }
 
+/** 启用/停用规则（内置规则也可停用，FE-5）：PATCH /category-rules/{id} 提交 isActive */
+export function setRuleActive(id: string, isActive: boolean): Promise<CategoryRule> {
+  return request<CategoryRule>(`/category-rules/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ isActive }),
+  });
+}
+
 /* ------------------------------------------------------------------ 收件箱 */
 
 /** 对齐后端 GET /transactions/inbox：返回分页对象 Page<Transaction> */

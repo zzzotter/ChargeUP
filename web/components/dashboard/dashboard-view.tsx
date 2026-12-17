@@ -138,9 +138,9 @@ export function DashboardView() {
           tone: deltaRatio > 0 ? "text-warn-ink" : "text-mint-ink",
         };
 
-  // 预算：与预算页同一口径（支出口径见 dev-store.monthExpense）；未设置时 amount 为 null
+  // 预算：按「实际花费」计算（消费口径，扣除退款、不受工资影响）；未设置时 amount 为 null
   const budgetAmount = budget && budget.configured && budget.amount !== null ? budget.amount : 0;
-  const spent = summary?.totalExpense ?? 0;
+  const spent = summary?.actualExpense ?? 0;
   const budgetRatio = budgetAmount > 0 ? spent / budgetAmount : 0;
   const warnLine = budget?.warnThreshold ?? 0.8;
   const alertLine = budget?.alertThreshold ?? 1;
@@ -155,7 +155,7 @@ export function DashboardView() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="仪表盘"
-        subtitle={`${periodRangeLabel(month, startDay)} · 支出剔除转账 · 退款计入收入 · 金额单位「分」`}
+        subtitle={`${periodRangeLabel(month, startDay)} · 总支出、实际花费、净流出与预算进度`}
         action={
           <div className="flex flex-wrap items-center justify-end gap-2">
             <label className="flex items-center gap-1.5 rounded-sm border border-line bg-surface px-2 py-1.5 text-[10px] text-ink-2 focus-within:border-coral focus-within:ring-2 focus-within:ring-coral-100">
@@ -200,7 +200,7 @@ export function DashboardView() {
               unreadAlert.level === "ALERT" ? "text-alert-ink" : "text-warn-ink",
             )}
           >
-            {unreadAlert.period} 支出已达预算的{" "}
+            {unreadAlert.period} 实际花费达预算的{" "}
             {Math.round((unreadAlert.actual / unreadAlert.budget) * 100)}%，跨过{" "}
             {Math.round(unreadAlert.threshold * 100)}%
             {unreadAlert.level === "ALERT" ? "告警线" : "预警线"}
@@ -250,27 +250,25 @@ export function DashboardView() {
         <>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Card className="p-4">
-              <p className="text-[10px] text-ink-3">本月总支出</p>
+              <p className="text-[10px] text-ink-3">总支出</p>
               <p className="nums mt-1 text-[22px] font-bold tracking-tight">
                 {formatCents(summary.totalExpense)}
               </p>
               <p className="mt-1 text-[9px] text-ink-4">
-                {summary.excludedTransferCount} 笔转账不计收支 · {summary.refundIncomeCount} 笔退款计入收入
+                总额法，含已退款原单 · {summary.excludedTransferCount} 笔转账不计收支
               </p>
             </Card>
 
             <Card className="p-4">
-              <p className="text-[10px] text-ink-3">本月收入</p>
-              <p className="nums mt-1 text-[22px] font-bold tracking-tight text-mint-ink">
-                {formatCents(summary.totalIncome)}
+              <p className="text-[10px] text-ink-3">实际花费</p>
+              <p className="nums mt-1 text-[22px] font-bold tracking-tight">
+                {formatCents(summary.actualExpense)}
               </p>
-              <p className="mt-1 text-[9px] text-ink-4">
-                含 {summary.refundIncomeCount} 笔已关联退款（退款计入收入，原支出保留）
-              </p>
+              <p className="mt-1 text-[9px] text-ink-4">已扣除退款 · 预算与预警按它计算</p>
             </Card>
 
             <Card className="p-4">
-              <p className="text-[10px] text-ink-3">净结余</p>
+              <p className="text-[10px] text-ink-3">净流出</p>
               <p
                 className={cx(
                   "nums mt-1 text-[22px] font-bold tracking-tight",
@@ -279,32 +277,43 @@ export function DashboardView() {
               >
                 {formatCents(summary.netBalance)}
               </p>
-              <p className="mt-1 text-[9px] text-ink-4">总支出 − 总收入 · 才是真正花掉的钱</p>
+              <p className="mt-1 text-[9px] text-ink-4">总支出 − 总收入 · 正值花超、负值有结余</p>
             </Card>
 
             <Card className="p-4">
-              <div className="flex items-start justify-between gap-2">
-                <p className="text-[10px] text-ink-3">待处理</p>
-                <Link
-                  href="/inbox"
-                  className="text-[9px] text-ink-2 underline decoration-dotted underline-offset-2"
-                >
-                  去收件箱
-                </Link>
-              </div>
-              <p className="nums mt-1 text-[22px] font-bold tracking-tight">
-                {summary.uncategorized}
-                <span className="ml-1 text-[11px] font-normal text-ink-3">笔待分类</span>
+              <p className="text-[10px] text-ink-3">总收入</p>
+              <p className="nums mt-1 text-[22px] font-bold tracking-tight text-mint-ink">
+                {formatCents(summary.totalIncome)}
               </p>
-              <p className="mt-1 text-[9px] text-ink-4">疑似重复 {summary.duplicate} 笔，请核对后再处理</p>
+              <p className="mt-1 text-[9px] text-ink-4">
+                含 {summary.refundIncomeCount} 笔真实退款（退款计入收入）
+              </p>
             </Card>
           </div>
+
+          <Card className="flex flex-wrap items-center justify-between gap-3 p-3.5">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <p className="text-[10px] text-ink-3">待处理</p>
+              <p className="text-[11px] text-ink-2">
+                <span className="nums font-semibold">{summary.uncategorized}</span> 笔待分类
+              </p>
+              <p className="text-[11px] text-ink-2">
+                疑似重复 <span className="nums font-semibold">{summary.duplicate}</span> 笔，请核对后再处理
+              </p>
+            </div>
+            <Link
+              href="/inbox"
+              className="text-[9.5px] text-ink-2 underline decoration-dotted underline-offset-2"
+            >
+              去收件箱
+            </Link>
+          </Card>
 
           <div className="grid items-start gap-3 lg:grid-cols-[1.55fr_1fr]">
             <Card>
               <CardHeader
                 title="近 6 个月支出趋势"
-                hint="单系列，仅统计支出（转账不计入、退款不扣减）"
+                hint="总额法：含已退款原单，转账不计入"
                 action={<Chip>单位：元</Chip>}
               />
               <div className="px-4 pb-3">
@@ -319,7 +328,7 @@ export function DashboardView() {
             <Card>
               <CardHeader
                 title="分类支出分布"
-                hint={month}
+                hint={`${month} · 总额法，含已退款原单`}
                 action={<Chip>{slices.length} 个分类</Chip>}
               />
               <div className="px-4 pb-4">
@@ -347,6 +356,9 @@ export function DashboardView() {
                     <li className="text-[10px] text-ink-4">本月还没有支出</li>
                   ) : null}
                 </ul>
+                <p className="mt-2 text-[9px] leading-relaxed text-ink-4">
+                  分类与趋势按总额法统计，含后来被退款的原单；与实际花费不同属正常。
+                </p>
               </div>
             </Card>
           </div>
@@ -407,7 +419,7 @@ export function DashboardView() {
             <Card>
               <CardHeader
                 title="预算使用"
-                hint={month}
+                hint={`${month} · 按实际花费`}
                 action={
                   <Link
                     href="/budget"
@@ -472,8 +484,8 @@ export function DashboardView() {
 function DashboardSkeleton() {
   return (
     <div className="flex flex-col gap-3">
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {[0, 1, 2].map((index) => (
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {[0, 1, 2, 3].map((index) => (
           <Card key={index} className="p-4">
             <Skeleton className="h-2.5 w-16" />
             <Skeleton className="mt-2 h-6 w-28" />

@@ -84,20 +84,22 @@ type RuleRecord = {
   keyword: string;
   categoryId: string;
   source: "USER" | "BUILTIN";
+  /** 启用状态（FE-5）：停用后不再参与自动归类，可随时恢复 */
+  isActive: boolean;
 };
 
 /** 内置词库；用户规则优先于它（§F-P0-04） */
 const RULES: RuleRecord[] = [
-  { id: "r1", keyword: "星巴克", categoryId: "food", source: "BUILTIN" },
-  { id: "r2", keyword: "瑞幸", categoryId: "food", source: "BUILTIN" },
-  { id: "r3", keyword: "外卖", categoryId: "food", source: "BUILTIN" },
-  { id: "r4", keyword: "盒马", categoryId: "food", source: "BUILTIN" },
-  { id: "r5", keyword: "滴滴", categoryId: "transport", source: "BUILTIN" },
-  { id: "r6", keyword: "地铁", categoryId: "transport", source: "BUILTIN" },
-  { id: "r7", keyword: "优衣库", categoryId: "shopping", source: "BUILTIN" },
-  { id: "r8", keyword: "京东", categoryId: "shopping", source: "BUILTIN" },
-  { id: "r9", keyword: "房租", categoryId: "home", source: "BUILTIN" },
-  { id: "r10", keyword: "工资", categoryId: "salary", source: "BUILTIN" },
+  { id: "r1", keyword: "星巴克", categoryId: "food", source: "BUILTIN", isActive: true },
+  { id: "r2", keyword: "瑞幸", categoryId: "food", source: "BUILTIN", isActive: true },
+  { id: "r3", keyword: "外卖", categoryId: "food", source: "BUILTIN", isActive: true },
+  { id: "r4", keyword: "盒马", categoryId: "food", source: "BUILTIN", isActive: true },
+  { id: "r5", keyword: "滴滴", categoryId: "transport", source: "BUILTIN", isActive: true },
+  { id: "r6", keyword: "地铁", categoryId: "transport", source: "BUILTIN", isActive: true },
+  { id: "r7", keyword: "优衣库", categoryId: "shopping", source: "BUILTIN", isActive: true },
+  { id: "r8", keyword: "京东", categoryId: "shopping", source: "BUILTIN", isActive: true },
+  { id: "r9", keyword: "房租", categoryId: "home", source: "BUILTIN", isActive: true },
+  { id: "r10", keyword: "工资", categoryId: "salary", source: "BUILTIN", isActive: true },
 ];
 
 /** 调试用：让下一次「列表」请求返回 500，便于验证前端错误态 */
@@ -534,6 +536,7 @@ export function createRule(input: { keyword: string; categoryId: string }): Cate
     keyword,
     categoryId: input.categoryId,
     source: "USER",
+    isActive: true,
   };
   RULES.unshift(rule);
   return { ...rule };
@@ -546,10 +549,21 @@ export function deleteRule(id: string): void {
   RULES.splice(RULES.indexOf(record), 1);
 }
 
-/** 干跑：返回命中的规则与分类，不写库；停用分类不参与命中（对齐后端 _match） */
+/** 启用/停用规则（FE-5）：内置规则也可停用，删除保护不变 */
+export function setRuleActive(id: string, isActive: boolean): CategoryRule {
+  const record = RULES.find((rule) => rule.id === id);
+  if (!record) throw new StoreError(404, "NOT_FOUND", "规则不存在");
+  record.isActive = Boolean(isActive);
+  return { ...record };
+}
+
+/** 干跑：返回命中的规则与分类，不写库；停用的规则与分类都不参与命中（对齐后端 _match） */
 export function testRule(name: string): RuleTestResult {
   const hit = orderedRules().find(
-    (rule) => categoryOf(rule.categoryId)?.isActive === true && name.includes(rule.keyword),
+    (rule) =>
+      rule.isActive &&
+      categoryOf(rule.categoryId)?.isActive === true &&
+      name.includes(rule.keyword),
   );
   if (!hit) return { categoryId: null, matchedBy: null, keyword: null, categoryName: null, source: null };
   return {

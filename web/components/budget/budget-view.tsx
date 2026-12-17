@@ -91,7 +91,8 @@ export function BudgetView() {
     void load();
   }, [load]);
 
-  const spent = summary?.totalExpense ?? 0;
+  // 预算进度与预警统一按「实际花费」计算（消费口径，扣除退款、不含普通收入影响）
+  const spent = summary?.actualExpense ?? 0;
   const budgetConfigured = budget !== null && budget.configured && budget.amount !== null;
   const budgetAmount = budget !== null && budget.configured && budget.amount !== null ? budget.amount : 0;
   const ratio = budgetConfigured && budgetAmount > 0 ? spent / budgetAmount : 0;
@@ -249,7 +250,7 @@ export function BudgetView() {
                 </label>
 
                 <div className="flex flex-col gap-1.5">
-                  <span className="text-[9.5px] text-ink-3">当前进度</span>
+                  <span className="text-[9.5px] text-ink-3">当前进度（实际花费）</span>
                   {budgetConfigured ? (
                     <>
                       <div className="flex items-baseline gap-1.5">
@@ -368,12 +369,12 @@ export function BudgetView() {
                           <Chip tone={isAlert ? "alert" : "warn"}>{isAlert ? "告警" : "预警"}</Chip>
                           <div className="min-w-0 flex-1">
                             <p className="text-[10.5px] leading-relaxed">
-                              {item.period} 支出达预算的 {Math.round(actualRatio * 100)}%，跨过
+                              {item.period} 实际花费达预算的 {Math.round(actualRatio * 100)}%，跨过
                               {Math.round(item.threshold * 100)}%
                               {isAlert ? "告警线" : "预警线"}
                             </p>
                             <p className="mt-0.5 text-[9px] text-ink-4">
-                              {item.createdAt.slice(5, 16).replace("T", " ")} · 触发时支出{" "}
+                              {item.createdAt.slice(5, 16).replace("T", " ")} · 触发时实际花费{" "}
                               {formatCents(item.actual)} / 预算 {formatCents(item.budget)}
                             </p>
                           </div>
@@ -454,7 +455,9 @@ export function BudgetView() {
                   <BellRing size={11} className="mt-0.5 shrink-0" />
                   同一条线每月只提醒一次，换月重新计算。
                 </li>
-                <li>· 与仪表盘一致：转账不算支出；退款计入收入，净结余才反映实际花费。</li>
+                <li>
+                  · 预算按「实际花费」计算：支出减去归集到原单的退款，全额退款不占预算，转账不计、工资等普通收入不影响。
+                </li>
                 <li>· 预算按月生效；改完提醒线，下一条记录就会按新线判断。</li>
               </ul>
             </Card>
