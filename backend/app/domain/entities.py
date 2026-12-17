@@ -183,6 +183,8 @@ class BudgetEvent:
     period: str
     level: AlertLevel
     spent_cents: int
+    # 触发（或重新激活）时的预算金额快照；0 表示历史数据无快照，展示时回退当前预算
+    budget_amount_cents: int = 0
     created_at: datetime = field(default_factory=now_utc)
     threshold_bps: int = 0
     read: bool = False
@@ -193,6 +195,9 @@ class BudgetEvent:
         if not isinstance(self.level, AlertLevel):
             self.level = AlertLevel(self.level)
         self.spent_cents = require_positive_cents(self.spent_cents)
+        if int(self.budget_amount_cents) < 0:
+            raise ValidationError("budget_amount_cents 不能为负")
+        self.budget_amount_cents = int(self.budget_amount_cents)
         if not 0 <= self.threshold_bps <= 10000:
             raise ValidationError("threshold_bps 必须在 0..10000 之间")
         self.created_at = as_utc(self.created_at)

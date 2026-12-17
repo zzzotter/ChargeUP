@@ -132,6 +132,7 @@ def _to_event(model: BudgetEventModel) -> BudgetEvent:
         period=model.period,
         level=AlertLevel(model.level),
         spent_cents=model.spent_cents,
+        budget_amount_cents=model.budget_amount_cents,
         threshold_bps=model.threshold_bps,
         read=model.read,
         created_at=as_utc(model.created_at) if model.created_at else now_utc(),
@@ -691,6 +692,7 @@ class SqlAlchemyBudgetEventRepository:
         spent_cents: int,
         moment: datetime,
         thresholds: dict[AlertLevel, int],
+        budget_amount_cents: int,
     ) -> list[BudgetEvent]:
         """把事件行同步为「当前生效级别」：越线激活、回落撤销，保留历史行。"""
         models = {
@@ -711,6 +713,7 @@ class SqlAlchemyBudgetEventRepository:
                         period=period,
                         level=level.value,
                         spent_cents=spent_cents,
+                        budget_amount_cents=budget_amount_cents,
                         threshold_bps=threshold,
                         read=False,
                         created_at=moment,
@@ -736,6 +739,7 @@ class SqlAlchemyBudgetEventRepository:
                             # 并发插入冲突后的重读同样要按「新事件」重置已读
                             model.read = False
                         model.spent_cents = spent_cents
+                        model.budget_amount_cents = budget_amount_cents
                         model.threshold_bps = threshold
                     changed.append(_to_event(model))
                 else:
@@ -747,6 +751,7 @@ class SqlAlchemyBudgetEventRepository:
                         # 重新越线或阈值语义变化都视为新事件：重置已读，确保再次提醒
                         model.read = False
                     model.spent_cents = spent_cents
+                    model.budget_amount_cents = budget_amount_cents
                     model.threshold_bps = threshold
                     changed.append(_to_event(model))
             elif model is not None and model.revoked_at is None:
@@ -790,8 +795,12 @@ class SqlAlchemyBudgetEventRepository:
         read: bool | None = None,
         limit: int = 20,
         offset: int = 0,
+        active_only: bool = True,
     ) -> tuple[list[BudgetEvent], int]:
         conditions = []
+        if active_only:
+            # 默认只返回当前生效事件；已撤销（revoked_at 非空）的历史行不进当前告警
+            conditions.append(BudgetEventModel.revoked_at.is_(None))
         if level is not None:
             conditions.append(BudgetEventModel.level == level.value)
         if period is not None:

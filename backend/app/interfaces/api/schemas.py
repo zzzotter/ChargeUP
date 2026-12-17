@@ -23,6 +23,7 @@ from app.application.dto import (
     ImportReportData,
     PersuasionResult,
     PurchaseIntentView,
+    RefundCandidate,
     RuleTestResult,
     SimilarItemView,
     StatsSummaryData,
@@ -189,6 +190,37 @@ class TransactionUpdateRequest(ApiModel):
         if self.refund_of_transaction_id is not None and self.clear_refund_link:
             raise ValueError("refundOfTransactionId 与 clearRefundLink 互斥，只能提供一个")
         return self
+
+
+class RefundLinkRequest(ApiModel):
+    """人工把当前收入关联为指定支出原单的退款。"""
+
+    original_id: int = Field(strict=True, gt=0)
+
+
+class RefundCandidateRead(ApiModel):
+    """可人工关联的支出原单候选。"""
+
+    original_id: str
+    merchant: str
+    amount: int
+    occurred_at: datetime
+    remaining: int
+    # EXACT 商户精确相等；BRAND 品牌简称⊂公司全称（低可信度）
+    relation: str
+    delta_days: int
+
+
+def refund_candidate_to_read(candidate: RefundCandidate, tz: tzinfo) -> RefundCandidateRead:
+    return RefundCandidateRead(
+        original_id=str(candidate.original_id),
+        merchant=candidate.merchant,
+        amount=candidate.amount_cents,
+        occurred_at=candidate.occurred_at.astimezone(tz),
+        remaining=candidate.remaining_cents,
+        relation=candidate.relation,
+        delta_days=candidate.delta_days,
+    )
 
 
 class TransactionRead(ApiModel):
@@ -510,8 +542,10 @@ class AlertEventRead(ApiModel):
     actual: int
     created_at: datetime
     read: bool
-    # 前端 AlertEvent.budget：触发时的预算（分）
+    # 前端 AlertEvent.budget：触发时的预算（分），取事件快照而非当前预算
     budget: int
+    # 撤销时间；为空表示当前仍生效，非空表示历史事件（M-01）
+    revoked_at: datetime | None = None
 
 
 class AlertPatchRequest(ApiModel):
@@ -928,6 +962,8 @@ def budget_to_read(budget: Budget) -> BudgetRead:
 
 
 def alert_to_read(event: BudgetEvent, tz: tzinfo, budget_cents: int = 0) -> AlertEventRead:
+    # 优先用事件触发时冻结的预算快照；历史行无快照（0）时回退当前预算
+    snapshot_budget = event.budget_amount_cents or budget_cents
     return AlertEventRead(
         id=str(event.id or 0),
         level=event.level,
@@ -936,7 +972,8 @@ def alert_to_read(event: BudgetEvent, tz: tzinfo, budget_cents: int = 0) -> Aler
         actual=event.spent_cents,
         created_at=event.created_at.astimezone(tz),
         read=event.read,
-        budget=budget_cents,
+        budget=snapshot_budget,
+        revoked_at=event.revoked_at.astimezone(tz) if event.revoked_at else None,
     )
 
 

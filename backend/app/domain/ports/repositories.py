@@ -150,6 +150,7 @@ class BudgetEventRepository(Protocol):
         spent_cents: int,
         moment: datetime,
         thresholds: dict[AlertLevel, int],
+        budget_amount_cents: int,
     ) -> list[BudgetEvent]:
         """(period, level) 唯一；支出回落时撤销、再次越线时重新激活。"""
         ...
@@ -170,6 +171,7 @@ class BudgetEventRepository(Protocol):
         read: bool | None = None,
         limit: int = 20,
         offset: int = 0,
+        active_only: bool = True,
     ) -> tuple[list[BudgetEvent], int]: ...
 
 

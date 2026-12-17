@@ -1,0 +1,37 @@
+# ===== 环境与密钥（.env 不入库，仅保留 .env.example）=====
+.env
+.env.local
+.env.*.local
+
+# ===== Python =====
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+.pytest_cache/
+.ruff_cache/
+*.sqlite3
+*.db
+*.db-journal
+.pgdata/
+
+# ===== Node / Next.js =====
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+
+# ===== 测试与运行时临时产物 =====
+pytest-of-*/
+tmp*
+openpyxl.*
+ledger-guard-uploads-*/
+uploads/
+
+# ===== 操作系统 =====
+.DS_Store
+Thumbs.db
+desktop.ini

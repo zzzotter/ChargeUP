@@ -26,6 +26,7 @@ import type {
   Persona,
   Persuasion,
   PurchaseIntent,
+  RefundCandidate,
   SimilarMatch,
   Transaction,
   TransactionPatch,
@@ -238,7 +239,9 @@ export function saveBudget(input: Partial<Budget>): Promise<Budget> {
   return request<Budget>("/budget", { method: "PUT", body: JSON.stringify(input) });
 }
 
-export function listAlerts(query: { month?: string; page?: number; pageSize?: number } = {}): Promise<
+export function listAlerts(
+  query: { month?: string; page?: number; pageSize?: number; includeRevoked?: boolean } = {},
+): Promise<
   Page<AlertEvent>
 > {
   const params = new URLSearchParams({
@@ -246,7 +249,25 @@ export function listAlerts(query: { month?: string; page?: number; pageSize?: nu
     pageSize: String(query.pageSize ?? 20),
   });
   if (query.month) params.set("month", query.month);
+  if (query.includeRevoked) params.set("includeRevoked", "true");
   return request<Page<AlertEvent>>(`/alerts?${params.toString()}`);
+}
+
+export function getRefundCandidates(transactionId: string): Promise<RefundCandidate[]> {
+  return request<RefundCandidate[]>(`/transactions/${transactionId}/refund-candidates`);
+}
+
+export function linkRefund(transactionId: string, originalId: string): Promise<Transaction> {
+  return request<Transaction>(`/transactions/${transactionId}/refund-link`, {
+    method: "POST",
+    body: JSON.stringify({ originalId: Number(originalId) }),
+  });
+}
+
+export function unlinkRefund(transactionId: string): Promise<Transaction> {
+  return request<Transaction>(`/transactions/${transactionId}/refund-link`, {
+    method: "DELETE",
+  });
 }
 
 export function markAlertRead(id: string): Promise<AlertEvent> {

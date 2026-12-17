@@ -146,6 +146,10 @@ class BudgetEventModel(Base):
     period: Mapped[str] = mapped_column(String(7), nullable=False)
     level: Mapped[str] = mapped_column(String(16), nullable=False)
     spent_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    # 触发（或重新激活）时的预算金额快照，用于历史事件按当时口径展示（M-01）
+    budget_amount_cents: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
     threshold_bps: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     read: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(

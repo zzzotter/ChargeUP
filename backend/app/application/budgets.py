@@ -119,6 +119,7 @@ class BudgetService:
                 spent_cents=spent,
                 moment=self._clock.now(),
                 thresholds=thresholds,
+                budget_amount_cents=budget.amount_cents,
             )
             uow.commit()
 
@@ -144,6 +145,7 @@ class BudgetService:
         read: bool | None = None,
         page: int = 1,
         page_size: int = 20,
+        include_revoked: bool = False,
     ) -> tuple[list[BudgetEvent], int]:
         with self._uow_factory() as uow:
             return uow.budget_events.search(
@@ -152,6 +154,7 @@ class BudgetService:
                 read=read,
                 limit=page_size,
                 offset=(page - 1) * page_size,
+                active_only=not include_revoked,
             )
 
     def mark_read(self, alert_id: int, read: bool = True) -> BudgetEvent:

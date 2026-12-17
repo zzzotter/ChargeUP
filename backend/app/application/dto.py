@@ -47,6 +47,20 @@ class UpdateTransactionCommand:
 
 
 @dataclass(frozen=True)
+class RefundCandidate:
+    """一笔未关联收入可对应的支出原单候选（人工确认用，不直接改变统计）。"""
+
+    original_id: int
+    merchant: str
+    amount_cents: int
+    occurred_at: datetime
+    remaining_cents: int
+    # EXACT：商户名精确相等；BRAND：品牌简称 ⊂ 公司全称（低可信度）
+    relation: str
+    delta_days: int
+
+
+@dataclass(frozen=True)
 class ScreenshotRow:
     """截图 OCR 校对后的单行候选（client_id 仅用于回传跳过/失败）。"""
 

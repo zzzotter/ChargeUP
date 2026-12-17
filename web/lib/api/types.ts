@@ -183,6 +183,22 @@ export type AlertEvent = {
   budget: number;
   createdAt: string;
   read: boolean;
+  /** 撤销时间；为空表示当前仍生效，非空表示已撤销的历史事件 */
+  revokedAt?: string | null;
+};
+
+/** 一笔未关联收入可对应的支出原单候选（人工确认用） */
+export type RefundCandidate = {
+  originalId: string;
+  merchant: string;
+  /** 原单金额（分） */
+  amount: number;
+  occurredAt: string;
+  /** 当前剩余可退金额（分） */
+  remaining: number;
+  /** EXACT 商户精确相等；BRAND 品牌简称⊂公司全称（低可信度） */
+  relation: "EXACT" | "BRAND";
+  deltaDays: number;
 };
 
 export type BatchClassifyInput = {

@@ -88,6 +88,30 @@ def _merchant_related(left: Transaction, right: Transaction) -> bool:
     return merchant_names_related(left.merchant, right.merchant)
 
 
+# 品牌简称⊂公司全称宽松匹配：短名至少达到该字符数，避免单字/常见词偶然命中
+_BRAND_MIN_LENGTH = 3
+
+
+def brand_substring_relation(left: str, right: str) -> bool:
+    """判断两个商户名是否构成「品牌简称 ⊂ 公司全称」关系。
+
+    用于同一主体但商户名不一致的退款（如原单「唯品会」、退款「广州唯品会
+    电子商务有限公司」）。要求较短名是较长名的真子串且长度达到门槛，降低
+    普通公司转账因名称偶然包含而被误判为退款的风险。
+    """
+    short = normalize_text(left)
+    long = normalize_text(right)
+    if len(short) > len(long):
+        short, long = long, short
+    if len(short) < _BRAND_MIN_LENGTH or short == long:
+        return False
+    return short in long
+
+
+def _brand_substring_credible(left: Transaction, right: Transaction) -> bool:
+    return brand_substring_relation(left.merchant, right.merchant)
+
+
 def _has_refund_hint(income: Transaction) -> bool:
     text = f"{normalize_text(income.merchant)}|{normalize_text(income.note)}"
     return any(token in text for token in _REFUND_HINT_TOKENS)
@@ -131,8 +155,11 @@ def _is_auto_pairable(
     if income.amount_cents > remaining_cents or remaining_cents <= 0:
         return False
     if not _merchant_matches(expense, income):
-        # 子串包含只在「全额退完剩余可退金额且窗口内」时作为弱证据接受
-        if income.amount_cents != remaining_cents or delta > window:
+        # 弱证据一（原有）：全额退完剩余可退金额且在短窗口内
+        full_weak = income.amount_cents == remaining_cents and delta <= window
+        # 弱证据二（新增）：品牌简称 ⊂ 公司全称（如唯品会 / 广州唯品会电子商务有限公司）
+        brand_weak = _brand_substring_credible(expense, income)
+        if not full_weak and not brand_weak:
             return False
     return _partial_amount_credible(income.amount_cents, remaining_cents, income)
 

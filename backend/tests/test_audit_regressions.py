@@ -233,14 +233,25 @@ def test_budget_events_are_idempotent(api_client):
     )
 
     api_client.delete(f"{BASE}/transactions/{created['id']}")
-    total_after_delete = api_client.get(f"{BASE}/alerts").json()["total"]
-    assert total_after_delete == 2
+    # 删除后花费归零，事件被撤销：默认列表不再返回，历史视图仍可见
+    assert api_client.get(f"{BASE}/alerts").json()["total"] == 0
+    assert (
+        api_client.get(f"{BASE}/alerts", params={"includeRevoked": "true"}).json()["total"]
+        == 2
+    )
 
-    # 再次越过阈值：同一行事件重新激活，不产生重复记录
+    # 再次消费到 90%：WARN 重新激活，ALERT 仍不满足
     create_at(
         api_client, merchant="星巴克", amount=9000, occurred_at="2027-05-11T12:00:00+08:00"
     )
-    assert api_client.get(f"{BASE}/alerts").json()["total"] == 2
+    active = api_client.get(f"{BASE}/alerts").json()
+    assert active["total"] == 1
+    assert active["items"][0]["level"] == "WARN"
+    # 含历史始终只有 2 行，证明复用同一行而非新增重复记录
+    assert (
+        api_client.get(f"{BASE}/alerts", params={"includeRevoked": "true"}).json()["total"]
+        == 2
+    )
 
 
 # ------------------------------------------------------ G3 显式分类类型校验

@@ -21,14 +21,25 @@ def list_alerts(
         default=None, pattern=_PERIOD_PATTERN, description="前端按 month 过滤，等价 period"
     ),
     read: bool | None = Query(default=None),
+    include_revoked: bool = Query(
+        default=False,
+        alias="includeRevoked",
+        description="默认只返回未撤销事件；true 时连同已撤销历史事件一起返回",
+    ),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100, alias="pageSize"),
     container: Container = Depends(get_container),
 ) -> Page[AlertEventRead]:
     period = period or month
     events, total = container.budgets.alerts(
-        level=level, period=period, read=read, page=page, page_size=page_size
+        level=level,
+        period=period,
+        read=read,
+        page=page,
+        page_size=page_size,
+        include_revoked=include_revoked,
     )
+    # 仅用于无快照历史行的回退；正常事件预算取其自身冻结快照
     amounts = {item.period: container.budgets.amount_for(item.period) for item in events}
     return Page(
         items=[alert_to_read(event, container.tz, amounts.get(event.period, 0)) for event in events],

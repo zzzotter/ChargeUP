@@ -21,6 +21,7 @@ from app.application.dto import (
     CreateTransactionCommand,
     DuplicateProbe,
     ReclassifyResult,
+    RefundCandidate,
     RowFailure,
     ScreenshotImportResult,
     ScreenshotRow,
@@ -49,7 +50,12 @@ from app.domain.errors import (
 from app.domain.ports.clock import Clock
 from app.domain.ports.repositories import TransactionFilter, UnitOfWork
 from app.domain.services.categorization import normalize_text
-from app.domain.services.refunds import DEFAULT_REFUND_WINDOW
+from app.domain.services.refunds import (
+    DEFAULT_REFUND_WINDOW,
+    _merchant_matches,
+    _merchant_related,
+    auto_match_window,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -409,6 +415,70 @@ class TransactionService:
             self._billing_start_day(),
         )
         return saved
+
+    def link_refund(self, transaction_id: int, original_id: int) -> Transaction:
+        """人工把一笔收入关联为指定支出原单的退款（连错可再取消），随后重算预算。"""
+        return self.update(
+            transaction_id,
+            UpdateTransactionCommand(refund_of_transaction_id=original_id),
+        )
+
+    def unlink_refund(self, transaction_id: int) -> Transaction:
+        """人工取消退款关联并写入 suppressed，后续自动配对不再恢复，随后重算预算。"""
+        return self.update(
+            transaction_id,
+            UpdateTransactionCommand(clear_refund_link=True),
+        )
+
+    def refund_candidates(self, transaction_id: int) -> list[RefundCandidate]:
+        """返回该未关联收入可人工关联的支出原单候选（只读，不改变统计）。"""
+        with self._uow_factory() as uow:
+            income = uow.transactions.get(transaction_id)
+            if income is None or income.is_deleted:
+                raise NotFoundError(f"交易 {transaction_id} 不存在")
+            if income.direction is not Direction.INCOME:
+                raise ValidationError("只有收入交易可以查询退款原单候选")
+
+            max_window = auto_match_window(self._refund_window)
+            candidates: list[RefundCandidate] = []
+            seen: set[int] = set()
+            for expense in uow.transactions.list_in_ranges(
+                [(income.occurred_at - max_window, income.occurred_at)],
+                direction=Direction.EXPENSE,
+                inclusive=True,
+            ):
+                if expense.id is None or expense.id in seen:
+                    continue
+                if expense.occurred_at > income.occurred_at:
+                    continue
+                if not _merchant_related(expense, income):
+                    continue
+                linked = uow.transactions.list_linked_refunds([expense.id])
+                already = sum(
+                    refund.amount_cents
+                    for refund in linked
+                    if refund.direction is Direction.INCOME
+                    and not refund.refund_link_suppressed
+                )
+                remaining = max(0, expense.amount_cents - already)
+                if remaining < income.amount_cents:
+                    continue
+                seen.add(expense.id)
+                delta = income.occurred_at - expense.occurred_at
+                relation = "EXACT" if _merchant_matches(expense, income) else "BRAND"
+                candidates.append(
+                    RefundCandidate(
+                        original_id=expense.id,
+                        merchant=expense.merchant,
+                        amount_cents=expense.amount_cents,
+                        occurred_at=expense.occurred_at,
+                        remaining_cents=remaining,
+                        relation=relation,
+                        delta_days=delta.days,
+                    )
+                )
+        candidates.sort(key=lambda c: (c.relation != "EXACT", c.delta_days, c.original_id))
+        return candidates
 
     @staticmethod
     def _validate_update_choices(command: UpdateTransactionCommand) -> None:

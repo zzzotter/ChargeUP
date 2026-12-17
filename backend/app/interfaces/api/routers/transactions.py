@@ -24,12 +24,15 @@ from app.interfaces.api.schemas import (
     Page,
     ReclassifyRequest,
     ReclassifyResultRead,
+    RefundCandidateRead,
+    RefundLinkRequest,
     SuspectedDuplicateList,
     SuspectedDuplicateRead,
     TransactionInput,
     TransactionRead,
     TransactionUpdateRequest,
     batch_result_to_read,
+    refund_candidate_to_read,
     transaction_to_read,
 )
 
@@ -320,3 +323,43 @@ def restore_transaction(
     container: Container = Depends(get_container),
 ) -> TransactionRead:
     return transaction_to_read(container.transactions.restore(transaction_id), container.tz)
+
+
+@router.get(
+    "/{transaction_id}/refund-candidates",
+    response_model=list[RefundCandidateRead],
+    summary="退款原单候选（人工确认）",
+)
+def list_refund_candidates(
+    transaction_id: int,
+    container: Container = Depends(get_container),
+) -> list[RefundCandidateRead]:
+    candidates = container.transactions.refund_candidates(transaction_id)
+    return [refund_candidate_to_read(candidate, container.tz) for candidate in candidates]
+
+
+@router.post(
+    "/{transaction_id}/refund-link",
+    response_model=TransactionRead,
+    summary="人工关联退款原单",
+)
+def link_refund(
+    transaction_id: int,
+    payload: RefundLinkRequest,
+    container: Container = Depends(get_container),
+) -> TransactionRead:
+    saved = container.transactions.link_refund(transaction_id, payload.original_id)
+    return transaction_to_read(saved, container.tz)
+
+
+@router.delete(
+    "/{transaction_id}/refund-link",
+    response_model=TransactionRead,
+    summary="人工取消退款关联",
+)
+def unlink_refund(
+    transaction_id: int,
+    container: Container = Depends(get_container),
+) -> TransactionRead:
+    saved = container.transactions.unlink_refund(transaction_id)
+    return transaction_to_read(saved, container.tz)

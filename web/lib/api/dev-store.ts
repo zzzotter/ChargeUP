@@ -27,6 +27,7 @@ import type {
   Persona,
   Persuasion,
   PurchaseIntent,
+  RefundCandidate,
   RuleTestResult,
   SimilarMatch,
   Transaction,
@@ -636,7 +637,7 @@ export function saveBudget(input: Partial<Budget> & { month: string }): Budget {
   return { ...next };
 }
 
-/** 跨阈值就生成事件；同一 period + level 只生成一条（§F-P0-06） */
+/** 跨阈值生成事件、回落撤销；同一 period + level 只保留一条（§F-P0-06，M-01） */
 function evaluateBudget(month: string) {
   if (!month) return;
   const config = budgetFor(month);
@@ -645,31 +646,50 @@ function evaluateBudget(month: string) {
   const spent = monthActualExpense(month);
   const budgetAmount = config.amount;
   const ratio = spent / budgetAmount;
+  const nowIso = new Date().toISOString();
   const levels: Array<{ level: AlertLevel; threshold: number }> = [
     { level: "WARN", threshold: config.warnThreshold },
     { level: "ALERT", threshold: config.alertThreshold },
   ];
 
   for (const { level, threshold } of levels) {
-    if (ratio < threshold) continue;
-    if (ALERTS.some((item) => item.period === month && item.level === level)) continue;
-    ALERTS.unshift({
-      id: `a${Date.now()}${level}`,
-      level,
-      period: month,
-      threshold,
-      actual: spent,
-      budget: budgetAmount,
-      createdAt: new Date().toISOString(),
-      read: false,
-    });
+    const existing = ALERTS.find((item) => item.period === month && item.level === level);
+    const due = ratio >= threshold;
+    if (due) {
+      if (!existing) {
+        ALERTS.unshift({
+          id: `a${Date.now()}${level}`,
+          level,
+          period: month,
+          threshold,
+          actual: spent,
+          budget: budgetAmount,
+          createdAt: nowIso,
+          read: false,
+        });
+      } else if (existing.revokedAt) {
+        // 重新越线：清撤销并按新事件重置已读，刷新触发时数字
+        existing.revokedAt = null;
+        existing.actual = spent;
+        existing.budget = budgetAmount;
+        existing.read = false;
+      }
+    } else if (existing && !existing.revokedAt) {
+      // 回落到阈值以下：撤销，历史行保留
+      existing.revokedAt = nowIso;
+    }
   }
 }
 
-export function listAlerts(query: { month?: string; page: number; pageSize: number }): Page<AlertEvent> {
-  const filtered = ALERTS.filter((item) => (query.month ? item.period === query.month : true)).sort(
-    (a, b) => b.createdAt.localeCompare(a.createdAt),
-  );
+export function listAlerts(
+  query: { month?: string; page: number; pageSize: number; includeRevoked?: boolean },
+): Page<AlertEvent> {
+  const filtered = ALERTS.filter((item) => {
+    if (query.month && item.period !== query.month) return false;
+    // 默认只返回当前生效事件；includeRevoked 时连同已撤销历史一起返回（M-01）
+    if (!query.includeRevoked && item.revokedAt) return false;
+    return true;
+  }).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const total = filtered.length;
   const lastPage = Math.max(1, Math.ceil(total / query.pageSize));
   const page = Math.min(Math.max(1, query.page), lastPage);
@@ -683,6 +703,86 @@ export function markAlertRead(id: string): AlertEvent {
   if (!event) throw new StoreError(404, "NOT_FOUND", "预警事件不存在");
   event.read = true;
   return event;
+}
+
+/* ------------------------------------------------ 人工退款关联（M-02） */
+
+function merchantNamesRelated(left: string, right: string): boolean {
+  const a = left.trim().toLowerCase();
+  const b = right.trim().toLowerCase();
+  return !!a && !!b && (a === b || a.includes(b) || b.includes(a));
+}
+
+function merchantNamesExact(left: string, right: string): boolean {
+  return left.trim().toLowerCase() === right.trim().toLowerCase();
+}
+
+export function listRefundCandidates(incomeId: string): RefundCandidate[] {
+  const income = getTransaction(incomeId);
+  if (income.direction !== "INCOME") {
+    throw new StoreError(422, "VALIDATION_ERROR", "只有收入交易可以查询退款原单候选");
+  }
+  const incomeDay = income.occurredAt.slice(0, 10);
+  const candidates: RefundCandidate[] = [];
+  for (const expense of DB) {
+    if (expense.deletedAt || expense.direction !== "EXPENSE") continue;
+    if (expense.occurredAt > income.occurredAt) continue;
+    if (dateDiffDays(incomeDay, expense.occurredAt.slice(0, 10)) > 90) continue;
+    if (!merchantNamesRelated(expense.merchant, income.merchant)) continue;
+    const already = DB.filter(
+      (t) =>
+        !t.deletedAt &&
+        t.direction === "INCOME" &&
+        t.refundOfTransactionId === expense.id,
+    ).reduce((sum, t) => sum + t.amount, 0);
+    const remaining = Math.max(0, expense.amount - already);
+    if (remaining < income.amount) continue;
+    candidates.push({
+      originalId: expense.id,
+      merchant: expense.merchant,
+      amount: expense.amount,
+      occurredAt: expense.occurredAt,
+      remaining,
+      relation: merchantNamesExact(expense.merchant, income.merchant) ? "EXACT" : "BRAND",
+      deltaDays: dateDiffDays(incomeDay, expense.occurredAt.slice(0, 10)),
+    });
+  }
+  return candidates.sort((a, b) =>
+    a.relation !== b.relation
+      ? a.relation === "EXACT"
+        ? -1
+        : 1
+      : a.deltaDays - b.deltaDays,
+  );
+}
+
+export function linkRefund(incomeId: string, originalId: string): Transaction {
+  const income = getTransaction(incomeId);
+  if (income.direction !== "INCOME") {
+    throw new StoreError(422, "VALIDATION_ERROR", "只有收入交易可以关联退款原单");
+  }
+  const original = DB.find((t) => t.id === originalId && !t.deletedAt);
+  if (!original) throw new StoreError(404, "NOT_FOUND", "原单不存在");
+  if (original.direction !== "EXPENSE") {
+    throw new StoreError(422, "VALIDATION_ERROR", "退款原单必须为支出交易");
+  }
+  income.refundOfTransactionId = original.id;
+  income.updatedAt = new Date().toISOString();
+  const month = periodOf(income.occurredAt, USER_SETTINGS.billingCycleStartDay);
+  evaluateBudget(month);
+  return income;
+}
+
+export function unlinkRefund(incomeId: string): Transaction {
+  const income = getTransaction(incomeId);
+  if (income.direction !== "INCOME") {
+    throw new StoreError(422, "VALIDATION_ERROR", "只有收入交易可以取消退款关联");
+  }
+  const month = periodOf(income.occurredAt, USER_SETTINGS.billingCycleStartDay);
+  income.refundOfTransactionId = null;
+  income.updatedAt = new Date().toISOString();
+  evaluateBudget(month);
+  return income;
 }
 
 /* ------------------------------------------------------------------ 收件箱 */

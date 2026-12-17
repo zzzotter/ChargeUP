@@ -23,11 +23,14 @@ import {
 import {
   ApiError,
   deleteTransaction,
+  getRefundCandidates,
   getTransaction,
+  linkRefund,
   listCategories,
+  unlinkRefund,
   updateTransaction,
 } from "@/lib/api/client";
-import type { CategoryWithCount, Transaction } from "@/lib/api/types";
+import type { CategoryWithCount, RefundCandidate, Transaction } from "@/lib/api/types";
 import { isCategoryActive, selectableCategories } from "@/lib/category-select";
 import { SOURCE_LABEL, STATUS_META, categoryName } from "@/lib/dict";
 import { formatCents, joinOccurredAt, parseYuanToCents, splitOccurredAt } from "@/lib/format";
@@ -59,6 +62,8 @@ export function TransactionDetail({ id }: { id: string }) {
   const [unmarking, setUnmarking] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
+  const [candidates, setCandidates] = useState<RefundCandidate[]>([]);
+  const [linking, setLinking] = useState(false);
 
   const hydrate = useCallback((record: Transaction) => {
     setMerchant(record.merchant);
@@ -94,6 +99,27 @@ export function TransactionDetail({ id }: { id: string }) {
   }, [id, hydrate, reloadKey]);
 
   const isTransfer = tx?.direction === "TRANSFER";
+  const isUnlinkedIncome =
+    tx?.direction === "INCOME" && !tx.refundOfTransactionId;
+
+  // 未关联收入：加载可人工关联的支出原单候选（只读，不改变统计）
+  useEffect(() => {
+    let alive = true;
+    if (!isUnlinkedIncome) {
+      setCandidates([]);
+      return;
+    }
+    getRefundCandidates(id)
+      .then((list) => {
+        if (alive) setCandidates(list);
+      })
+      .catch(() => {
+        if (alive) setCandidates([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [id, isUnlinkedIncome]);
   // 选择器只列启用分类；当前值若已停用仍要保留，否则下拉框会显示成别的分类（FE-02）
   const categoryOptions = selectableCategories(categories, { keepIds: [categoryId] });
   const currentCategoryInactive =
@@ -168,6 +194,41 @@ export function TransactionDetail({ id }: { id: string }) {
       setNotice({ tone: "err", text: error instanceof ApiError ? error.message : "删除失败" });
       setDeleting(false);
       setConfirmDelete(false);
+    }
+  }
+
+  async function handleLink(originalId: string) {
+    if (!tx) return;
+    setLinking(true);
+    setNotice(null);
+    try {
+      const updated = await linkRefund(tx.id, originalId);
+      setTx(updated);
+      hydrate(updated);
+      setCandidates([]);
+      setNotice({ tone: "ok", text: "已关联退款，实际花费与预警已重算" });
+      refreshBadge();
+    } catch (error) {
+      setNotice({ tone: "err", text: error instanceof ApiError ? error.message : "关联失败" });
+    } finally {
+      setLinking(false);
+    }
+  }
+
+  async function handleUnlink() {
+    if (!tx) return;
+    setLinking(true);
+    setNotice(null);
+    try {
+      const updated = await unlinkRefund(tx.id);
+      setTx(updated);
+      hydrate(updated);
+      setNotice({ tone: "ok", text: "已取消关联，该收入不会再被自动配对" });
+      refreshBadge();
+    } catch (error) {
+      setNotice({ tone: "err", text: error instanceof ApiError ? error.message : "取消失败" });
+    } finally {
+      setLinking(false);
     }
   }
 
@@ -429,14 +490,57 @@ export function TransactionDetail({ id }: { id: string }) {
 
               <div className="text-ink-4">退款关联</div>
               {tx.refundOfTransactionId ? (
-                <Link
-                  href={`/ledger/${tx.refundOfTransactionId}`}
-                  className="text-coral-ink underline decoration-dotted underline-offset-2"
-                >
-                  关联原始交易 {tx.refundOfTransactionId}
-                </Link>
-              ) : tx.status === "refund" ? (
-                <span className="text-warn-ink">未关联到原始交易（可能超出 7 天窗口）</span>
+                <div className="flex flex-col gap-1">
+                  <Link
+                    href={`/ledger/${tx.refundOfTransactionId}`}
+                    className="text-coral-ink underline decoration-dotted underline-offset-2"
+                  >
+                    关联原始交易 {tx.refundOfTransactionId}
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => void handleUnlink()}
+                    disabled={linking}
+                    className="self-start text-[9px] text-alert-ink underline decoration-dotted underline-offset-2 disabled:opacity-50"
+                  >
+                    取消关联
+                  </button>
+                </div>
+              ) : tx.direction === "INCOME" ? (
+                <div className="flex flex-col gap-1.5">
+                  {candidates.length === 0 ? (
+                    <span className="text-warn-ink">
+                      没有可关联的原单（超出 90 天或剩余可退金额不足）
+                    </span>
+                  ) : (
+                    candidates.map((candidate) => (
+                      <div
+                        key={candidate.originalId}
+                        className="flex flex-col gap-0.5 rounded-sm border border-line px-2 py-1"
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="truncate">{candidate.merchant}</span>
+                          {candidate.relation === "BRAND" ? (
+                            <span className="shrink-0 text-[8.5px] text-warn-ink">低可信度</span>
+                          ) : null}
+                        </div>
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[9px] text-ink-4">
+                            {formatCents(candidate.amount)} · {candidate.deltaDays} 天前
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void handleLink(candidate.originalId)}
+                            disabled={linking}
+                            className="shrink-0 text-[9px] text-coral-ink underline decoration-dotted underline-offset-2 disabled:opacity-50"
+                          >
+                            关联
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
               ) : (
                 <span className="text-ink-3">无</span>
               )}

@@ -44,6 +44,8 @@ export function BudgetView() {
   const [budget, setBudget] = useState<Budget | null>(null);
   const [summary, setSummary] = useState<MonthSummary | null>(null);
   const [alerts, setAlerts] = useState<AlertEvent[]>([]);
+  // 是否显示已撤销的历史告警（默认只看当前生效事件，M-01）
+  const [showHistory, setShowHistory] = useState(false);
 
   const [amount, setAmount] = useState("");
   const [warn, setWarn] = useState("80");
@@ -70,7 +72,11 @@ export function BudgetView() {
         const config = await getBudget();
         const [nextSummary, page] = await Promise.all([
           getMonthSummary(config.month),
-          listAlerts({ month: config.month, pageSize: 20 }),
+          listAlerts({
+            month: config.month,
+            pageSize: 20,
+            includeRevoked: showHistory,
+          }),
         ]);
         setMonth(config.month);
         setBudget(config);
@@ -84,7 +90,7 @@ export function BudgetView() {
         setError(err instanceof ApiError ? err.message : "加载失败");
       }
     },
-    [hydrate],
+    [hydrate, showHistory],
   );
 
   useEffect(() => {
@@ -101,7 +107,8 @@ export function BudgetView() {
   const warnValue = budget?.warnThreshold ?? 0.8;
   const alertValue = budget?.alertThreshold ?? 1;
   const barTone = ratio >= alertValue ? "bg-alert" : ratio >= warnValue ? "bg-warn" : "bg-mint";
-  const unread = alerts.filter((item) => !item.read).length;
+  // 未读数只算当前生效（未撤销）的事件；已撤销历史事件不计入
+  const unread = alerts.filter((item) => !item.read && !item.revokedAt).length;
 
   async function handleSave() {
     const next: Record<string, string> = {};
@@ -341,13 +348,22 @@ export function BudgetView() {
                 title="预警事件"
                 hint={`${month} · 共 ${alerts.length} 条`}
                 action={
-                  unread > 0 ? (
-                    <Button variant="tiny" onClick={() => void handleMarkAllRead()}>
-                      全部标记已读
-                    </Button>
-                  ) : (
-                    <Chip tone="mint">全部已读</Chip>
-                  )
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowHistory((value) => !value)}
+                      className="text-[9px] text-ink-2 underline decoration-dotted underline-offset-2"
+                    >
+                      {showHistory ? "隐藏已撤销" : "显示历史"}
+                    </button>
+                    {unread > 0 ? (
+                      <Button variant="tiny" onClick={() => void handleMarkAllRead()}>
+                        全部标记已读
+                      </Button>
+                    ) : (
+                      <Chip tone="mint">全部已读</Chip>
+                    )}
+                  </div>
                 }
               />
               <div className="px-4 pb-3">
@@ -360,27 +376,34 @@ export function BudgetView() {
                   <ul className="flex flex-col">
                     {alerts.map((item) => {
                       const isAlert = item.level === "ALERT";
+                      const isRevoked = Boolean(item.revokedAt);
                       const actualRatio = item.budget > 0 ? item.actual / item.budget : 0;
                       return (
                         <li
                           key={item.id}
-                          className="flex items-start gap-2 border-b border-line-soft py-2 last:border-b-0"
+                          className={cx(
+                            "flex items-start gap-2 border-b border-line-soft py-2 last:border-b-0",
+                            isRevoked && "opacity-55",
+                          )}
                         >
-                          <Chip tone={isAlert ? "alert" : "warn"}>{isAlert ? "告警" : "预警"}</Chip>
+                          <Chip tone={isRevoked ? "default" : isAlert ? "alert" : "warn"}>
+                            {isAlert ? "告警" : "预警"}
+                          </Chip>
                           <div className="min-w-0 flex-1">
                             <p className="text-[10.5px] leading-relaxed">
                               {item.period} 实际花费达预算的 {Math.round(actualRatio * 100)}%，跨过
                               {Math.round(item.threshold * 100)}%
                               {isAlert ? "告警线" : "预警线"}
+                              {isRevoked ? "（已撤销）" : ""}
                             </p>
                             <p className="mt-0.5 text-[9px] text-ink-4">
                               {item.createdAt.slice(5, 16).replace("T", " ")} · 触发时实际花费{" "}
                               {formatCents(item.actual)} / 预算 {formatCents(item.budget)}
                             </p>
                           </div>
-                          {item.read ? (
+                          {!isRevoked && item.read ? (
                             <span className="shrink-0 text-[9px] text-ink-4">已读</span>
-                          ) : (
+                          ) : !isRevoked ? (
                             <button
                               type="button"
                               onClick={() => void handleMarkRead(item.id)}
@@ -388,7 +411,7 @@ export function BudgetView() {
                             >
                               标记已读
                             </button>
-                          )}
+                          ) : null}
                         </li>
                       );
                     })}
