@@ -130,6 +130,7 @@ class CategoryRule:
     category_id: int
     is_builtin: bool = False
     priority: int = 0
+    is_active: bool = True
     id: int | None = None
 
     def __post_init__(self) -> None:
@@ -140,6 +141,7 @@ class CategoryRule:
             raise ValidationError("规则关键词过长")
         if self.category_id is None:
             raise ValidationError("规则必须关联分类")
+        self.is_active = bool(self.is_active)
 
 
 @dataclass(slots=True)

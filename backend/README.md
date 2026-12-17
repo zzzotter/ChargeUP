@@ -131,14 +131,15 @@ P2 状态机/一次性延期/相似度/无密钥降级。
 | GET/POST | `/categories` | 分类列表（含 `source/ruleCount`）/ 新建（name,type,color） |
 | PATCH/DELETE | `/categories/{id}` | 改名/改色/停用；被交易引用时删除返回 409 `CONFLICT` |
 | GET | `/categories/suggest?name=` | 快捷填写分类建议：`categoryId/matchedBy/ruleKeyword` |
-| GET/POST | `/category-rules` | 规则列表（用户优先）/ 新建 |
+| GET/POST | `/category-rules` | 规则列表（用户优先，含 `isActive` 启用状态）/ 新建 |
+| PATCH | `/category-rules/{id}` | 启用/停用规则（`{isActive}`）；内置规则可停用但不可删除 |
 | DELETE | `/category-rules/{id}` | 删除用户规则；内置规则只读返回 409 |
 | POST | `/category-rules/test` | 干跑：命中分类与规则来源（RULE/BUILTIN） |
 | POST | `/imports/csv` | 账单导入（CSV / XLSX / XLSM 按文件头自动识别）：幂等去重；返回 `ImportReport`（importId/created/duplicated/failed/durationMs）；文件名做路径剥离与控制字符清理 |
 | POST | `/imports/screenshot-candidates` | 截图候选批量入账（source=SCREENSHOT，自动生成 `SCR-*` 单号）；`skipped` 为实际命中重复跳过的行数 |
 | GET | `/imports` | 导入历史分页 |
 | GET | `/imports/{id}/report` | 导入报告详情 |
-| GET | `/stats/summary?month=` | 仪表盘概要（总额法）：`totalExpense/totalIncome/netBalance`、`refundIncomeCount`（计入总收入的退款笔数，过渡别名 `excludedRefundCount` 同值）、`excludedTransferCount`、`uncategorized/duplicate` |
+| GET | `/stats/summary?month=` | 仪表盘概要：总额法字段 `totalExpense/totalIncome/netBalance`，消费口径 `actualExpense`（实际花费，预算/预警基数）、`refundIncomeCount`（计入总收入的退款笔数，过渡别名 `excludedRefundCount` 同值）、`excludedTransferCount`、`uncategorized/duplicate` |
 | GET | `/stats/monthly?months=6&month=` | 月度支出趋势（升序），`month` 为截止月份（默认当月） |
 | GET | `/stats/categories?month=` | 分类分布：`categoryId/name/amount/ratio`（仅支出，不扣减退款） |
 | GET/PUT | `/budget` | 读取/保存预算；`amount` 整数分，`warnThreshold < alertThreshold`（0~1 小数）；`GET /budget` 任意月份未设置都返回 `{month, amount:null, configured:false, 默认阈值}` |
@@ -172,19 +173,24 @@ P2 状态机/一次性延期/相似度/无密钥降级。
 - **软删除**：`deletedAt` 表达删除；默认查询过滤，`includeDeleted=true` 可审计；无物理删除接口。
 - **幂等导入**：`(source, external_id)` 唯一；软删除记录仍占单号，重复导入不会复活旧流水（如需恢复应走显式接口）。
 - **分类优先级**：用户规则 > 内置词库 > `null`；未命中进入收件箱。规则与分类类型（收入/支出）匹配后才参与；
+  停用规则（`isActive=false`）不参与自动归类/建议/干跑，重启幂等播种不会恢复或重复插入；
   显式指定的分类同样必须与收支方向一致，否则 422。
-- **统计口径（总额法）**：排除 `TRANSFER`；全部 `EXPENSE` 计入总支出（不扣回退款），
+- **统计口径（总额法 + 实际花费）**：排除 `TRANSFER`；全部 `EXPENSE` 计入总支出（不扣回退款），
   全部 `INCOME` 计入总收入（含已关联退款，`refundIncomeCount` 统计其笔数，过渡别名
-  `excludedRefundCount` 同值）；分类分布与月度趋势复用同一支出口径。退款配对仍用于
+  `excludedRefundCount` 同值）；分类分布与月度趋势复用同一总支出口径。退款配对仍用于
   标记来源（`refund_of_transaction_id`），但不再从统计中剔除。
+  `actualExpense` 为消费口径：每笔支出减去归集到它的全部实际退款（跨账期退款仍冲减原单账期，
+  累计以原单金额为上限，转账与工资等普通收入不计）；预算进度与预警统一使用 `actualExpense`，
+  `netBalance` 仅保留为现金流口径。
 - **资金流向**：`收/支` 显式值优先；仅当其为空或 `/` 时才按交易类型兜底，
   「零钱充值/零钱提现/账户存取」判为 `TRANSFER`（D-01/D-02）。
 - **预算阈值**：库内以基点（bps）存储，`8000=80%`；API 对外暴露 0~1 小数（`warnThreshold`/`alertThreshold`）。
   **不再回填 4200 元占位预算**：任意月份未设置时 `GET /budget`（无论是否显式传 `month`）都返回
   `{month, amount: null, configured: false, warnThreshold: 默认值, alertThreshold: 默认值}`，
   前端据此展示「未设置预算」引导。
-  事件表 `(period, level)` 唯一；支出回落后写入 `revoked_at`，再次越线时清除标记重新激活并重置已读，
+  事件表 `(period, level)` 唯一；实际花费回落后写入 `revoked_at`，再次越线时清除标记重新激活并重置已读，
   因此不会重复插入事件。`/alerts` 返回 `threshold`（事件创建时阈值快照）与 `read` 状态。
+  跨账期退款会同时复核被退款原单所在账期的预警事件。
 - **并发写入**：`(source, external_id)` 预检查只是优化，真正兜底是唯一约束；
   `IntegrityError` 在用例层转为 409。预算 `upsert` 先查后写可能撞唯一约束，
   用保存点捕获后重读再更新，并发 PUT 全部 200、以最后一次为准。

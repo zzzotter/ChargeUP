@@ -141,6 +141,7 @@ paths:
       tags:
       - 交易
       summary: 批量软删除（移入回收）
+      description: 逐条写 deletedAt，语义与单条软删除一致；不存在或已删除的 id 不计入返回值，不做物理删除。
       operationId: batch_soft_delete_api_v1_transactions_batch_soft_delete_post
       requestBody:
         content:
@@ -278,6 +279,24 @@ paths:
           description: 商户/备注模糊匹配
           title: Q
         description: 商户/备注模糊匹配
+      - name: includeDeleted
+        in: query
+        required: false
+        schema:
+          type: boolean
+          description: 是否包含已移入回收的记录
+          default: false
+          title: Includedeleted
+        description: 是否包含已移入回收的记录
+      - name: deletedOnly
+        in: query
+        required: false
+        schema:
+          type: boolean
+          description: 仅返回已移入回收的记录（回收站）
+          default: false
+          title: Deletedonly
+        description: 仅返回已移入回收的记录（回收站）
       - name: page
         in: query
         required: false
@@ -711,6 +730,39 @@ paths:
       security:
       - ApiToken: []
   /api/v1/category-rules/{rule_id}:
+    patch:
+      tags:
+      - 分类规则
+      summary: 启用/停用规则（内置规则可停用）
+      operationId: update_rule_api_v1_category_rules__rule_id__patch
+      security:
+      - ApiToken: []
+      parameters:
+      - name: rule_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Rule Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RuleUpdateRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RuleRead'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
     delete:
       tags:
       - 分类规则
@@ -1667,6 +1719,7 @@ components:
         budget:
           type: integer
           title: Budget
+      additionalProperties: false
       type: object
       required:
       - id
@@ -1691,6 +1744,7 @@ components:
           type: boolean
           title: Read
           default: true
+      additionalProperties: false
       type: object
       title: AlertPatchRequest
     BatchClassifyRead:
@@ -1710,6 +1764,7 @@ components:
           anyOf:
           - $ref: '#/components/schemas/RuleRead'
           - type: 'null'
+      additionalProperties: false
       type: object
       required:
       - updated
@@ -1732,6 +1787,7 @@ components:
           anyOf:
           - $ref: '#/components/schemas/BatchRuleInput'
           - type: 'null'
+      additionalProperties: false
       type: object
       required:
       - ids
@@ -1745,6 +1801,7 @@ components:
         reason:
           type: string
           title: Reason
+      additionalProperties: false
       type: object
       required:
       - id
@@ -1757,6 +1814,7 @@ components:
           maxLength: 64
           minLength: 1
           title: Keyword
+      additionalProperties: false
       type: object
       required:
       - keyword
@@ -1766,6 +1824,7 @@ components:
         deleted:
           type: integer
           title: Deleted
+      additionalProperties: false
       type: object
       required:
       - deleted
@@ -1779,6 +1838,7 @@ components:
           maxItems: 500
           minItems: 1
           title: Ids
+      additionalProperties: false
       type: object
       required:
       - ids
@@ -1829,6 +1889,7 @@ components:
         configured:
           type: boolean
           title: Configured
+      additionalProperties: false
       type: object
       required:
       - month
@@ -1865,6 +1926,7 @@ components:
             exclusiveMinimum: 0.0
           - type: 'null'
           title: Alertthreshold
+      additionalProperties: false
       type: object
       required:
       - amount
@@ -1884,6 +1946,7 @@ components:
             maxLength: 16
           - type: 'null'
           title: Color
+      additionalProperties: false
       type: object
       required:
       - name
@@ -1929,6 +1992,7 @@ components:
         transactionCount:
           type: integer
           title: Transactioncount
+      additionalProperties: false
       type: object
       required:
       - id
@@ -1966,6 +2030,7 @@ components:
         ratio:
           type: number
           title: Ratio
+      additionalProperties: false
       type: object
       required:
       - categoryId
@@ -1994,6 +2059,7 @@ components:
           - type: string
           - type: 'null'
           title: Rulekeyword
+      additionalProperties: false
       type: object
       required:
       - categoryId
@@ -2027,6 +2093,7 @@ components:
           - type: boolean
           - type: 'null'
           title: Isactive
+      additionalProperties: false
       type: object
       title: CategoryUpdateRequest
     DecisionRequest:
@@ -2038,6 +2105,7 @@ components:
           - ABANDONED
           - DEFERRED
           title: Decision
+      additionalProperties: false
       type: object
       required:
       - decision
@@ -2059,6 +2127,7 @@ components:
           maxItems: 200
           minItems: 1
           title: Items
+      additionalProperties: false
       type: object
       required:
       - items
@@ -2079,6 +2148,7 @@ components:
           type: string
           format: date-time
           title: Occurredat
+      additionalProperties: false
       type: object
       required:
       - amount
@@ -2106,6 +2176,7 @@ components:
           - type: string
           - type: 'null'
           title: Raw
+      additionalProperties: false
       type: object
       required:
       - rowNumber
@@ -2143,6 +2214,7 @@ components:
           type: string
           format: date-time
           title: Createdat
+      additionalProperties: false
       type: object
       required:
       - id
@@ -2184,6 +2256,7 @@ components:
         durationMs:
           type: integer
           title: Durationms
+      additionalProperties: false
       type: object
       required:
       - importId
@@ -2206,6 +2279,7 @@ components:
         feedback:
           type: boolean
           title: Feedback
+      additionalProperties: false
       type: object
       required:
       - wardrobe
@@ -2229,6 +2303,7 @@ components:
           - type: boolean
           - type: 'null'
           title: Feedback
+      additionalProperties: false
       type: object
       title: ModulesUpdate
     MonthlyTrendPointRead:
@@ -2239,6 +2314,7 @@ components:
         expense:
           type: integer
           title: Expense
+      additionalProperties: false
       type: object
       required:
       - month
@@ -2260,6 +2336,7 @@ components:
         total:
           type: integer
           title: Total
+      additionalProperties: false
       type: object
       required:
       - items
@@ -2283,6 +2360,7 @@ components:
         total:
           type: integer
           title: Total
+      additionalProperties: false
       type: object
       required:
       - items
@@ -2306,6 +2384,7 @@ components:
         total:
           type: integer
           title: Total
+      additionalProperties: false
       type: object
       required:
       - items
@@ -2329,6 +2408,7 @@ components:
         total:
           type: integer
           title: Total
+      additionalProperties: false
       type: object
       required:
       - items
@@ -2352,6 +2432,7 @@ components:
         total:
           type: integer
           title: Total
+      additionalProperties: false
       type: object
       required:
       - items
@@ -2382,6 +2463,7 @@ components:
           - type: number
           - type: 'null'
           title: Workhours
+      additionalProperties: false
       type: object
       required:
       - text
@@ -2395,6 +2477,7 @@ components:
           anyOf:
           - $ref: '#/components/schemas/Persona'
           - type: 'null'
+      additionalProperties: false
       type: object
       title: PersuasionRequest
     PurchaseIntentCreateRequest:
@@ -2428,6 +2511,7 @@ components:
             maxLength: 2000
           - type: 'null'
           title: Reason
+      additionalProperties: false
       type: object
       required:
       - itemName
@@ -2488,6 +2572,7 @@ components:
         expired:
           type: boolean
           title: Expired
+      additionalProperties: false
       type: object
       required:
       - id
@@ -2514,6 +2599,7 @@ components:
             maxItems: 500
           - type: 'null'
           title: Transactionids
+      additionalProperties: false
       type: object
       title: ReclassifyRequest
     ReclassifyResultRead:
@@ -2538,6 +2624,7 @@ components:
             type: string
           type: array
           title: Invalidids
+      additionalProperties: false
       type: object
       required:
       - scanned
@@ -2561,6 +2648,7 @@ components:
           type: integer
           title: Priority
           default: 0
+      additionalProperties: false
       type: object
       required:
       - keyword
@@ -2589,6 +2677,11 @@ components:
           - USER
           - BUILTIN
           title: Source
+        isActive:
+          type: boolean
+          title: Isactive
+          default: true
+      additionalProperties: false
       type: object
       required:
       - id
@@ -2648,6 +2741,7 @@ components:
             - BUILTIN
           - type: 'null'
           title: Source
+      additionalProperties: false
       type: object
       required:
       - matched
@@ -2659,10 +2753,22 @@ components:
           maxLength: 255
           minLength: 1
           title: Name
+      additionalProperties: false
       type: object
       required:
       - name
       title: RuleTestRequest
+    RuleUpdateRequest:
+      properties:
+        isActive:
+          type: boolean
+          title: Isactive
+      additionalProperties: false
+      type: object
+      required:
+      - isActive
+      title: RuleUpdateRequest
+      description: 规则启停：仅翻转启用状态，内置规则的删除保护不变。
     ScreenshotCandidatesRead:
       properties:
         created:
@@ -2679,6 +2785,7 @@ components:
             $ref: '#/components/schemas/ScreenshotFailureRead'
           type: array
           title: Failures
+      additionalProperties: false
       type: object
       required:
       - created
@@ -2700,6 +2807,7 @@ components:
           type: array
           maxItems: 200
           title: Skippedclientids
+      additionalProperties: false
       type: object
       title: ScreenshotCandidatesRequest
     ScreenshotFailureRead:
@@ -2712,6 +2820,7 @@ components:
         reason:
           type: string
           title: Reason
+      additionalProperties: false
       type: object
       required:
       - clientId
@@ -2756,6 +2865,7 @@ components:
             maxLength: 1000
           - type: 'null'
           title: Note
+      additionalProperties: false
       type: object
       required:
       - amount
@@ -2775,6 +2885,7 @@ components:
         billingCycleStartDay:
           type: integer
           title: Billingcyclestartday
+      additionalProperties: false
       type: object
       required:
       - hourlyRate
@@ -2801,6 +2912,7 @@ components:
           - type: string
           - type: 'null'
           title: Billingcyclenotice
+      additionalProperties: false
       type: object
       required:
       - hourlyRate
@@ -2833,6 +2945,7 @@ components:
             minimum: 1.0
           - type: 'null'
           title: Billingcyclestartday
+      additionalProperties: false
       type: object
       title: SettingsUpdateRequest
     SimilarItemRead:
@@ -2858,6 +2971,7 @@ components:
           - type: string
           - type: 'null'
           title: Categoryid
+      additionalProperties: false
       type: object
       required:
       - itemId
@@ -2887,6 +3001,9 @@ components:
         totalIncome:
           type: integer
           title: Totalincome
+        actualExpense:
+          type: integer
+          title: Actualexpense
         refundIncomeCount:
           type: integer
           title: Refundincomecount
@@ -2908,11 +3025,13 @@ components:
         duplicate:
           type: integer
           title: Duplicate
+      additionalProperties: false
       type: object
       required:
       - month
       - totalExpense
       - totalIncome
+      - actualExpense
       - refundIncomeCount
       - excludedRefundCount
       - excludedTransferCount
@@ -2928,6 +3047,7 @@ components:
             $ref: '#/components/schemas/SuspectedDuplicateRead'
           type: array
           title: Items
+      additionalProperties: false
       type: object
       required:
       - items
@@ -2953,6 +3073,7 @@ components:
         confidence:
           type: string
           title: Confidence
+      additionalProperties: false
       type: object
       required:
       - transactionId
@@ -2996,6 +3117,7 @@ components:
             maxLength: 1000
           - type: 'null'
           title: Note
+      additionalProperties: false
       type: object
       required:
       - merchant
@@ -3065,6 +3187,7 @@ components:
             format: date-time
           - type: 'null'
           title: Updatedat
+      additionalProperties: false
       type: object
       required:
       - id
@@ -3133,6 +3256,7 @@ components:
           - type: 'null'
           title: Isduplicate
           description: 显式传 true/false 可标记或取消疑似重复
+      additionalProperties: false
       type: object
       title: TransactionUpdateRequest
     ValidationError:
@@ -3169,11 +3293,13 @@ components:
         imageHash:
           type: string
           title: Imagehash
+      additionalProperties: false
       type: object
       required:
       - imageUrl
       - imageHash
       title: WardrobeImageUploadRead
+      description: §5.2：图片上传结果，地址可直接用于 <img src>。
     WardrobeItemCreateRequest:
       properties:
         name:
@@ -3214,6 +3340,7 @@ components:
             maxLength: 1024
           - type: 'null'
           title: Imageurl
+      additionalProperties: false
       type: object
       required:
       - name
@@ -3275,6 +3402,7 @@ components:
             format: date-time
           - type: 'null'
           title: Deletedat
+      additionalProperties: false
       type: object
       required:
       - id
@@ -3343,6 +3471,7 @@ components:
             maxLength: 1024
           - type: 'null'
           title: Imageurl
+      additionalProperties: false
       type: object
       title: WardrobeItemUpdateRequest
     WardrobeTimelineRead:
@@ -3354,6 +3483,7 @@ components:
         label:
           type: string
           title: Label
+      additionalProperties: false
       type: object
       required:
       - at
@@ -3387,6 +3517,3 @@ tags:
   description: 时薪、人设、模块开关与账单起始日
 - name: 系统
   description: 健康检查（免鉴权）
-servers:
-- url: http://127.0.0.1:8000
-  description: 本地开发

@@ -203,7 +203,7 @@ export function queryTransactions(query: TxQuery): TxPage {
 
 /**
  * 某月支出的统一口径（总额法）：只算 EXPENSE，转账不计收支；
- * 退款计入收入、原支出保留，不再从支出中扣回。趋势图、分类分布、本月概览都复用它。
+ * 退款计入收入、原支出保留，不再从支出中扣回。趋势图、分类分布都复用它。
  */
 function monthExpense(month: string): number {
   // 总额法（BE-07）：支出全额计入，退款不再从支出里扣
@@ -211,6 +211,36 @@ function monthExpense(month: string): number {
   return DB.filter(
     (tx) => !tx.deletedAt && periodOf(tx.occurredAt, startDay) === month,
   ).reduce((sum, tx) => (tx.direction === "EXPENSE" ? sum + tx.amount : sum), 0);
+}
+
+/**
+ * 某月实际花费（消费口径）：原单支出减去归集到它的全部实际退款；
+ * 退款可来自任意账期，累计以原单金额为上限；转账与普通收入不计。
+ */
+function monthActualExpense(month: string): number {
+  const startDay = USER_SETTINGS.billingCycleStartDay;
+  const refundByOriginal = new Map<string, number>();
+  for (const tx of DB) {
+    if (tx.deletedAt || tx.direction !== "INCOME" || !tx.refundOfTransactionId) continue;
+    const original = DB.find(
+      (item) =>
+        item.id === tx.refundOfTransactionId &&
+        !item.deletedAt &&
+        item.direction === "EXPENSE",
+    );
+    if (!original) continue;
+    const refunded = (refundByOriginal.get(original.id) ?? 0) + tx.amount;
+    refundByOriginal.set(original.id, Math.min(original.amount, refunded));
+  }
+  return DB.filter(
+    (tx) =>
+      !tx.deletedAt &&
+      tx.direction === "EXPENSE" &&
+      periodOf(tx.occurredAt, startDay) === month,
+  ).reduce(
+    (sum, tx) => sum - Math.min(tx.amount, refundByOriginal.get(tx.id) ?? 0),
+    0,
+  );
 }
 
 function monthKeys(endMonth: string, count: number): string[] {
@@ -254,6 +284,7 @@ export function summarizeMonth(month: string): MonthSummary {
   const totalExpense = monthExpense(month);
   return {
     totalExpense,
+    actualExpense: monthActualExpense(month),
     totalIncome,
     netBalance: totalExpense - totalIncome,
     uncategorized,
@@ -597,7 +628,7 @@ function evaluateBudget(month: string) {
   const config = budgetFor(month);
   if (!config.configured || config.amount === null || config.amount <= 0) return;
 
-  const spent = monthExpense(month);
+  const spent = monthActualExpense(month);
   const budgetAmount = config.amount;
   const ratio = spent / budgetAmount;
   const levels: Array<{ level: AlertLevel; threshold: number }> = [

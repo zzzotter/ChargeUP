@@ -127,7 +127,7 @@ class CategoryService:
         entity_by_rule: dict[tuple[str, int, bool], CategoryRule] = {}
         rules: list[MatchRule] = []
         for rule in uow.rules.list():
-            if rule.category_id not in categories:
+            if not rule.is_active or rule.category_id not in categories:
                 continue
             rules.append(
                 MatchRule(
@@ -162,6 +162,17 @@ class CategoryService:
             if uow.rules.find_duplicate(rule.keyword, rule.category_id, is_builtin=False) is not None:
                 raise DuplicateResourceError(f"规则「{rule.keyword}」已存在")
             saved = uow.rules.add(rule)
+            uow.commit()
+        return saved
+
+    def set_rule_active(self, rule_id: int, is_active: bool) -> CategoryRule:
+        """启用/停用规则：停用后不再参与自动归类，历史账目不受影响，可随时恢复。"""
+        with self._uow_factory() as uow:
+            rule = uow.rules.get(rule_id)
+            if rule is None:
+                raise NotFoundError(f"规则 {rule_id} 不存在")
+            rule.is_active = bool(is_active)
+            saved = uow.rules.update(rule)
             uow.commit()
         return saved
 

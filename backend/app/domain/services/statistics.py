@@ -1,12 +1,14 @@
-"""月度统计（SRS F-P0-03 / F-P0-05；本轮改为总额法）。
+"""月度统计（SRS F-P0-03 / F-P0-05；总额法 + 消费口径实际花费）。
 
-统计口径（BE-07 / 文件一 §2.2）：
+统计口径（BE-07 / 文件一 §2.2 / 12.17 口径调整）：
 1. 排除 direction = TRANSFER（转账 / 不计收支 / 从未扣款的关闭单），转账笔数单独统计；
 2. **总额法**：真实支出全额计入总支出（含后来被退款的订单），真实退款计入总收入，
    不再把「退款对」双方从统计里剔除；
-3. 净结余 = 总支出 − 总收入，表示用户实际承担的花费；
-4. 分类分布与柱状趋势基于同一份总支出，保证与图表、人工核对一致；
-5. 账期边界支持自定义「账单起始日」（1–28，默认 1 等价自然月，BE-06）。
+3. **实际花费**（actualExpense）：消费口径，每笔支出减去归集到它的全部实际退款，
+   退款可来自任意账期、累计以原单金额为上限，转账与普通收入不计；用于预算与预警；
+4. 净结余 = 总支出 − 总收入，表示现金流上的净流出，不用于预算；
+5. 分类分布与柱状趋势基于同一份总支出，保证与图表、人工核对一致；
+6. 账期边界支持自定义「账单起始日」（1–28，默认 1 等价自然月，BE-06）。
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ from zoneinfo import ZoneInfo
 
 from app.domain.entities import Transaction
 from app.domain.enums import Direction
-from app.domain.services.refunds import RefundPair
+from app.domain.services.refunds import RefundPair, aggregate_refund_totals
 from app.domain.time import as_utc
 
 _PERIOD_RE = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
@@ -51,6 +53,8 @@ class MonthlyReport:
     refunded_expense_cents: int
     counted_transactions: int
     refund_pair_count: int
+    # 消费口径：支出扣除归集到各原单的全部实际退款后的金额（转账不计）
+    actual_expense_cents: int = 0
     # 计入总收入的退款笔数（总额法下不再剔除退款）
     refund_income_count: int = 0
     transfer_count: int = 0
@@ -113,13 +117,19 @@ def build_monthly_report(
     category_names: Mapping[int | None, str],
     tzinfo: ZoneInfo,
     start_day: int = 1,
+    refund_totals_by_original: Mapping[int, int] | None = None,
 ) -> MonthlyReport:
     _validate_start_day(start_day)
-    # 退款对只用来标注「这笔收入是退款」，不再参与剔除（总额法）
+    # 退款对只用来标注「这笔收入是退款」，不再参与总额法剔除（总额法）
     refund_ids = {pair.refund_id for pair in refund_pairs}
     original_ids = {pair.original_id for pair in refund_pairs}
+    # 实际花费：优先使用应用层基于全量交易与全局配对构建的原单→累计退款映射；
+    # 未传入时退化为按当前入参交易与退款对推导，兼容既有直接调用。
+    if refund_totals_by_original is None:
+        refund_totals_by_original = aggregate_refund_totals(transactions, refund_pairs)
 
     expense_cents = 0
+    actual_expense_cents = 0
     income_cents = 0
     refund_cents = 0
     refunded_expense_cents = 0
@@ -147,6 +157,12 @@ def build_monthly_report(
 
         # 支出：总额法下全额计入，即使它后来被退款
         expense_cents += txn.amount_cents
+        refunded = (
+            min(txn.amount_cents, max(0, refund_totals_by_original.get(txn.id, 0)))
+            if txn.id is not None
+            else 0
+        )
+        actual_expense_cents += txn.amount_cents - refunded
         if txn.id is not None and txn.id in original_ids:
             refunded_expense_cents += txn.amount_cents
         counted += 1
@@ -187,6 +203,7 @@ def build_monthly_report(
         refunded_expense_cents=refunded_expense_cents,
         counted_transactions=counted,
         refund_pair_count=len(refund_pairs),
+        actual_expense_cents=actual_expense_cents,
         refund_income_count=refund_income_count,
         transfer_count=transfer_count,
         by_category=tuple(slices),

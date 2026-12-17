@@ -103,6 +103,7 @@ def _to_rule(model: CategoryRuleModel) -> CategoryRule:
         category_id=model.category_id,
         is_builtin=model.is_builtin,
         priority=model.priority,
+        is_active=bool(getattr(model, "is_active", True)),
     )
 
 
@@ -500,6 +501,7 @@ class SqlAlchemyRuleRepository:
             category_id=rule.category_id,
             is_builtin=rule.is_builtin,
             priority=rule.priority,
+            is_active=rule.is_active,
         )
         self._session.add(model)
         self._session.flush()
@@ -516,6 +518,20 @@ class SqlAlchemyRuleRepository:
             )
         ).all()
         return [_to_rule(model) for model in models]
+
+    def update(self, rule: CategoryRule) -> CategoryRule:
+        if rule.id is None:
+            raise ValueError("更新规则必须带 id")
+        model = self._session.get(CategoryRuleModel, rule.id)
+        if model is None:
+            raise ValueError(f"规则 {rule.id} 不存在")
+        model.keyword = rule.keyword
+        model.category_id = rule.category_id
+        model.is_builtin = rule.is_builtin
+        model.priority = rule.priority
+        model.is_active = rule.is_active
+        self._session.flush()
+        return _to_rule(model)
 
     def delete(self, rule_id: int) -> bool:
         model = self._session.get(CategoryRuleModel, rule_id)

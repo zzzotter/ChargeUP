@@ -39,7 +39,8 @@ def auto_categorize(uow: UnitOfWork, merchant: str, direction: Direction) -> Cat
             priority=rule.priority,
         )
         for rule in uow.rules.list()
-        if categories.get(rule.category_id) is not None
+        if rule.is_active
+        and categories.get(rule.category_id) is not None
         and categories[rule.category_id].type.value == direction.value
     ]
     matched = match_rule(merchant, rules)

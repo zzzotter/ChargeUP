@@ -1,4 +1,4 @@
-"""分类规则路由：列表、新建、删除、干跑测试。"""
+"""分类规则路由：列表、新建、启停、删除、干跑测试。"""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from app.interfaces.api.schemas import (
     RuleRead,
     RuleTestRead,
     RuleTestRequest,
+    RuleUpdateRequest,
     rule_test_to_read,
     rule_to_read,
 )
@@ -39,6 +40,16 @@ def test_rule(
     container: Container = Depends(get_container),
 ) -> RuleTestRead:
     return rule_test_to_read(container.categories.test_rule(payload.name))
+
+
+@router.patch("/{rule_id}", response_model=RuleRead, summary="启用/停用规则（内置规则可停用）")
+def update_rule(
+    rule_id: int,
+    payload: RuleUpdateRequest,
+    container: Container = Depends(get_container),
+) -> RuleRead:
+    rule = container.categories.set_rule_active(rule_id, payload.is_active)
+    return rule_to_read(rule)
 
 
 @router.delete("/{rule_id}", status_code=204, summary="删除用户规则（内置规则只读，409）")

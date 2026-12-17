@@ -145,13 +145,15 @@ class StatsSummaryData:
     month: str
     total_expense_cents: int
     total_income_cents: int
+    # 消费口径的实际花费：支出扣除归集到原单的全部实际退款（含跨账期退款）
+    actual_expense_cents: int = 0
     # 总额法：计入总收入那部分退款的笔数（旧口径是「被剔除的退款笔数」）
-    refund_income_count: int
-    excluded_transfer_count: int
-    uncategorized_count: int
+    refund_income_count: int = 0
+    excluded_transfer_count: int = 0
+    uncategorized_count: int = 0
     # 前端 MonthSummary.duplicate：疑似重复交易笔数
     duplicate_count: int = 0
-    # 净结余 = 总支出 − 总收入（总额法，§2.2：用户实际承担的花费）
+    # 净结余 = 总支出 − 总收入（现金流口径，接口字段名保持不变）
     net_balance_cents: int = 0
 
 

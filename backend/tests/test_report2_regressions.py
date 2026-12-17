@@ -298,6 +298,8 @@ def test_sqlite_migration_upgrade_head(tmp_path, monkeypatch):
         columns = {column["name"] for column in inspector.get_columns("transactions")}
         assert "is_duplicate" in columns
         assert "version" in {c["name"] for c in inspector.get_columns("purchase_intents")}
+        rule_columns = {c["name"] for c in inspector.get_columns("category_rules")}
+        assert "is_active" in rule_columns
     finally:
         engine.dispose()
 

@@ -25,7 +25,7 @@ from app.application.dto import (
     SuspectedDuplicate,
     UpdateTransactionCommand,
 )
-from app.application.notifications import PeriodHook, notify_periods
+from app.application.notifications import PeriodHook, linked_original_moments, notify_periods
 from app.application.periods import local_date, local_day_bounds, start_day_of, to_utc
 from app.domain.entities import CategoryRule, Transaction
 from app.domain.enums import CategorySource, Direction, Source
@@ -71,6 +71,14 @@ class TransactionService:
         with self._uow_factory() as uow:
             return start_day_of(uow.settings.get())
 
+    def _linked_original_moments(self, transaction_ids: Sequence[int | None]) -> list:
+        ids = [item for item in transaction_ids if item is not None]
+        if not ids:
+            return []
+        with self._uow_factory() as uow:
+            scope = uow.transactions.list_all()
+        return linked_original_moments(scope, ids)
+
     def create(self, command: CreateTransactionCommand) -> Transaction:
         return self.create_or_replay(command)[0]
 
@@ -98,7 +106,10 @@ class TransactionService:
                 return saved, True
 
         notify_periods(
-            self._on_change, [saved.occurred_at], self._tz, self._billing_start_day()
+            self._on_change,
+            [saved.occurred_at, *self._linked_original_moments([saved.id])],
+            self._tz,
+            self._billing_start_day(),
         )
         return saved, False
 
@@ -200,6 +211,7 @@ class TransactionService:
         skipped_ids = {item for item in skipped_client_ids if item}
         skipped = 0
         moments = []
+        created_ids: list[int | None] = []
         failures: list[RowFailure] = []
         created = 0
         with self._uow_factory() as uow:
@@ -253,10 +265,12 @@ class TransactionService:
                 saved = uow.transactions.add(transaction)
                 existing_by_day[day].append(saved)
                 moments.append(saved.occurred_at)
+                created_ids.append(saved.id)
                 created += 1
             uow.commit()
 
         if moments:
+            moments.extend(self._linked_original_moments(created_ids))
             notify_periods(self._on_change, moments, self._tz, self._billing_start_day())
         return ScreenshotImportResult(
             created=created,
@@ -306,16 +320,22 @@ class TransactionService:
 
             self._validate_update_choices(command)
             original_moment = transaction.occurred_at
+            old_linked_moments = linked_original_moments(
+                uow.transactions.list_all(), [transaction_id]
+            )
             self._apply_scalar_updates(uow, transaction, command)
             self._apply_category_update(uow, transaction, command)
 
             transaction.updated_at = self._clock.now()
             saved = uow.transactions.update(transaction)
+            new_linked_moments = linked_original_moments(
+                uow.transactions.list_all(), [transaction_id]
+            )
             uow.commit()
 
         notify_periods(
             self._on_change,
-            [original_moment, saved.occurred_at],
+            [original_moment, saved.occurred_at, *old_linked_moments, *new_linked_moments],
             self._tz,
             self._billing_start_day(),
         )
@@ -392,13 +412,20 @@ class TransactionService:
             transaction = uow.transactions.get(transaction_id)
             if transaction is None or transaction.is_deleted:
                 raise NotFoundError(f"交易 {transaction_id} 不存在")
+            # 软删除后退款不再进入全量配对，必须在写删除标记前收集原单账期
+            linked_moments = linked_original_moments(
+                uow.transactions.list_all(), [transaction_id]
+            )
             transaction.soft_delete(self._clock.now())
             transaction.updated_at = transaction.deleted_at
             saved = uow.transactions.update(transaction)
             uow.commit()
 
         notify_periods(
-            self._on_change, [saved.occurred_at], self._tz, self._billing_start_day()
+            self._on_change,
+            [saved.occurred_at, *linked_moments],
+            self._tz,
+            self._billing_start_day(),
         )
 
     def batch_soft_delete(self, transaction_ids: Sequence[int]) -> int:
@@ -411,6 +438,10 @@ class TransactionService:
         deleted = 0
         with self._uow_factory() as uow:
             found = {item.id: item for item in uow.transactions.get_many(ids)}
+            linked_moments = linked_original_moments(
+                uow.transactions.list_all(),
+                [item.id for item in found.values() if not item.is_deleted],
+            )
             for transaction_id in ids:
                 transaction = found.get(transaction_id)
                 if transaction is None or transaction.is_deleted:
@@ -424,7 +455,10 @@ class TransactionService:
 
         if moments:
             notify_periods(
-                self._on_change, moments, self._tz, self._billing_start_day()
+                self._on_change,
+                [*moments, *linked_moments],
+                self._tz,
+                self._billing_start_day(),
             )
         return deleted
 
@@ -439,7 +473,10 @@ class TransactionService:
             uow.commit()
 
         notify_periods(
-            self._on_change, [saved.occurred_at], self._tz, self._billing_start_day()
+            self._on_change,
+            [saved.occurred_at, *self._linked_original_moments([saved.id])],
+            self._tz,
+            self._billing_start_day(),
         )
         return saved
 

@@ -358,6 +358,14 @@ class RuleRead(ApiModel):
     priority: int
     # 前端 CategoryRule.source：USER / BUILTIN
     source: Literal["USER", "BUILTIN"]
+    # 启用状态（默认 true）；停用后不再参与自动归类，可随时恢复
+    is_active: bool = True
+
+
+class RuleUpdateRequest(ApiModel):
+    """规则启停：仅翻转启用状态，内置规则的删除保护不变。"""
+
+    is_active: bool
 
 
 class CategorySuggestRead(ApiModel):
@@ -432,13 +440,15 @@ class StatsSummaryRead(ApiModel):
     month: str
     total_expense: int
     total_income: int
+    # 消费口径实际花费（预算/预警基数）：支出减去归集到原单的全部实际退款
+    actual_expense: int
     # 总额法（BE-07）：计入总收入那部分退款的笔数，不再有「被剔除的退款」
     refund_income_count: int
     # 过渡别名：与 refund_income_count 同值，待前端切换完成后移除
     excluded_refund_count: int
     excluded_transfer_count: int
     uncategorized_count: int
-    # 净结余 = 总支出 − 总收入（整数分，可能为负表示净赚）
+    # 净结余 = 总支出 − 总收入（现金流口径，字段名保持不变）
     net_balance: int
     # 前端 MonthSummary 字段
     uncategorized: int
@@ -796,6 +806,7 @@ def rule_to_read(rule: CategoryRule) -> RuleRead:
         is_builtin=rule.is_builtin,
         priority=rule.priority,
         source="BUILTIN" if rule.is_builtin else "USER",
+        is_active=rule.is_active,
     )
 
 
@@ -872,6 +883,7 @@ def stats_summary_to_read(data: StatsSummaryData) -> StatsSummaryRead:
         month=data.month,
         total_expense=data.total_expense_cents,
         total_income=data.total_income_cents,
+        actual_expense=data.actual_expense_cents,
         refund_income_count=data.refund_income_count,
         excluded_refund_count=data.refund_income_count,
         excluded_transfer_count=data.excluded_transfer_count,

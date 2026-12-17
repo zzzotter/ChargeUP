@@ -1,4 +1,9 @@
-"""统计用例：总额法口径（真实退款计入收入，转账/中性不计收支），供仪表盘三张卡使用。"""
+"""统计用例：总额法口径（真实退款计入收入，转账/中性不计收支），供仪表盘卡片使用。
+
+月度汇总同时输出消费口径的实际花费（actualExpense）：
+基于全量未删除交易与全局退款配对构建「原单→累计实际退款」映射，
+跨账期退款仍冲减原单所在账期的实际花费。预算进度与预警使用实际花费。
+"""
 
 from __future__ import annotations
 
@@ -11,7 +16,7 @@ from app.application.periods import month_bounds, period_of, start_day_of
 from app.domain.errors import ValidationError
 from app.domain.ports.clock import Clock
 from app.domain.ports.repositories import TransactionFilter, UnitOfWork
-from app.domain.services.refunds import detect_refund_pairs
+from app.domain.services.refunds import aggregate_refund_totals, detect_refund_pairs
 from app.domain.services.statistics import MonthlyReport, build_monthly_report
 
 DEFAULT_REFUND_WINDOW_DAYS = 7
@@ -57,6 +62,8 @@ class StatisticsService:
 
         period_transactions = [txn for txn in scope if start <= txn.occurred_at < end]
         pairs = detect_refund_pairs(scope, self._window)
+        # 退款金额必须从全量交易解析：跨账期退款也要冲减原单所在账期的实际花费
+        refund_totals = aggregate_refund_totals(scope, pairs)
 
         return build_monthly_report(
             period=period,
@@ -65,10 +72,16 @@ class StatisticsService:
             category_names=categories,
             tzinfo=self._tz,
             start_day=start_day,
+            refund_totals_by_original=refund_totals,
         )
 
     def expense_total(self, period: str) -> int:
+        """总额法总支出（报表/分类/趋势口径）。"""
         return self.monthly(period).expense_cents
+
+    def actual_expense_total(self, period: str) -> int:
+        """消费口径的实际花费（预算进度与预警的唯一消耗基数）。"""
+        return self.monthly(period).actual_expense_cents
 
     # -------------------------------------------------------------- 契约端点
 
@@ -102,11 +115,12 @@ class StatisticsService:
             month=period,
             total_expense_cents=report.expense_cents,
             total_income_cents=report.income_cents,
+            actual_expense_cents=report.actual_expense_cents,
             refund_income_count=report.refund_income_count,
             excluded_transfer_count=report.transfer_count,
             uncategorized_count=int(uncategorized),
             duplicate_count=int(duplicate),
-            # 净结余 = 总支出 − 总收入（总额法，§2.2：用户实际承担的花费）
+            # 净结余 = 总支出 − 总收入（现金流口径，保留既有字段名）
             net_balance_cents=report.expense_cents - report.income_cents,
         )
 

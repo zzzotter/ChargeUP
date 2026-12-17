@@ -99,6 +99,8 @@ export type TxPage = Page<Transaction>;
 /** 月度汇总（总额法，BE-07 / §2.2）：支出全额、退款计入收入、净结余 = 支出 − 收入 */
 export type MonthSummary = {
   totalExpense: number;
+  /** 消费口径实际花费：支出减去归集到原单的全部实际退款（预算/预警基数） */
+  actualExpense: number;
   totalIncome: number;
   /** 净额 = 总支出 − 总收入（与后端 netBalance 一致） */
   netBalance: number;

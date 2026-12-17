@@ -95,13 +95,14 @@ class BudgetService:
         return saved
 
     def ensure_events(self, period: str) -> list[BudgetEvent]:
-        """把预警事件同步到当前支出水平；供交易写入/删除后的账期钩子调用。"""
+        """把预警事件同步到当前实际花费水平；供交易写入/删除后的账期钩子调用。"""
         with self._uow_factory() as uow:
             budget = uow.budgets.get(period)
         if budget is None:
             return []
 
-        spent = self._statistics.expense_total(period)
+        # 预警消耗基数统一为实际花费（预算进度口径），不再使用总额法总支出
+        spent = self._statistics.actual_expense_total(period)
         thresholds = {
             AlertLevel.WARN: budget.warn_bps,
             AlertLevel.ALERT: budget.alert_bps,

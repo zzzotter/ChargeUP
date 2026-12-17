@@ -21,7 +21,7 @@ from app.application.dto import (
     ScreenshotImportResult,
     ScreenshotRow,
 )
-from app.application.notifications import PeriodHook, notify_periods
+from app.application.notifications import PeriodHook, linked_original_moments, notify_periods
 from app.application.periods import start_day_of
 from app.application.transactions import TransactionService
 from app.domain.entities import ImportFailure, ImportRecord, Transaction
@@ -96,7 +96,7 @@ class ImportService:
             now = self._clock.now()
             candidates, duplicates = self._build_candidates(uow, parsed, now)
             record = self._build_record(filename, parsed, len(candidates), duplicates, now)
-            record_id = self._persist_import(uow, candidates, record, now)
+            record_id, saved_candidates = self._persist_import(uow, candidates, record, now)
 
         # 提交完成后再计时，避免重复导入等场景 durationMs 恒为 0
         duration_ms = max(1, int((perf_counter() - started) * 1000))
@@ -106,7 +106,7 @@ class ImportService:
                 uow.commit()
 
         if candidates:
-            self._log_and_notify(filename, parsed, candidates, duplicates)
+            self._log_and_notify(filename, parsed, candidates, duplicates, saved_candidates)
 
         return ImportReportData(
             import_id=record_id or 0,
@@ -186,15 +186,16 @@ class ImportService:
         candidates: Sequence[Transaction],
         record: ImportRecord,
         now,
-    ) -> int | None:
+    ) -> tuple[int | None, list[Transaction]]:
         try:
+            saved_candidates: list[Transaction] = []
             if candidates:
                 saved_candidates = uow.transactions.add_many(candidates)
                 self._link_refunds(uow, saved_candidates, now)
             saved_record = uow.imports.add(record)
             record_id = saved_record.id
             uow.commit()
-            return record_id
+            return record_id, saved_candidates
         except IntegrityError as exc:
             # 与另一并发导入撞上同一 (source, external_id)：提示重试而非 500
             raise ConflictError("导入与另一请求发生单号冲突，请稍后重试") from exc
@@ -205,6 +206,7 @@ class ImportService:
         parsed,
         candidates: Sequence[Transaction],
         duplicates: int,
+        saved_candidates: Sequence[Transaction] = (),
     ) -> None:
         LOGGER.info(
             "账单导入完成 file=%s source=%s created=%d duplicates=%d failed=%d",
@@ -214,9 +216,16 @@ class ImportService:
             duplicates,
             parsed.rejected_total,
         )
+        moments = [txn.occurred_at for txn in candidates]
+        if saved_candidates and self._on_change:
+            with self._uow_factory() as uow:
+                scope = uow.transactions.list_all()
+            moments.extend(
+                linked_original_moments(scope, [txn.id for txn in saved_candidates])
+            )
         notify_periods(
             self._on_change,
-            [txn.occurred_at for txn in candidates],
+            moments,
             self._tz,
             self._billing_start_day(),
         )

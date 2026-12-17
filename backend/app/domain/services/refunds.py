@@ -162,3 +162,32 @@ def linked_transaction_ids(pairs: Iterable[RefundPair]) -> set[int]:
         result.add(pair.original_id)
         result.add(pair.refund_id)
     return result
+
+
+def aggregate_refund_totals(
+    transactions: Sequence[Transaction],
+    refund_pairs: Sequence[RefundPair],
+) -> dict[int, int]:
+    """按原单归集全部实际退款（含跨账期退款），累计以原单金额为上限。
+
+    仅统计「支出原单 + 收入退款」配对；转账与普通收入不参与。
+    退款对来自全量未删除交易的全局配对，返回值供实际花费派生计算使用。
+    """
+    by_id = {txn.id: txn for txn in transactions if txn.id is not None}
+    totals: dict[int, int] = {}
+    seen_refunds: set[int] = set()
+    for pair in refund_pairs:
+        if pair.refund_id in seen_refunds:
+            continue
+        original = by_id.get(pair.original_id)
+        refund = by_id.get(pair.refund_id)
+        if original is None or refund is None:
+            continue
+        if original.direction is not Direction.EXPENSE:
+            continue
+        if refund.direction is not Direction.INCOME:
+            continue
+        seen_refunds.add(pair.refund_id)
+        refunded = totals.get(pair.original_id, 0) + refund.amount_cents
+        totals[pair.original_id] = min(original.amount_cents, refunded)
+    return totals

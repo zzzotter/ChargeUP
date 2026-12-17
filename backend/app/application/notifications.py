@@ -8,10 +8,40 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from app.application.periods import period_of
+from app.domain.entities import Transaction
+from app.domain.enums import Direction
+from app.domain.services.refunds import detect_refund_pairs
 
 LOGGER = logging.getLogger(__name__)
 
 PeriodHook = Callable[[str], None]
+
+
+def linked_original_moments(
+    transactions: Sequence[Transaction], changed_ids: Iterable[int | None]
+) -> list[datetime]:
+    """退款变更时返回被退款原单的发生时间，用于同步复核原单所在账期的预算。
+
+    实际花费按原单归集退款，跨账期退款会改变原单账期的实际花费，
+    因此账期通知不能只覆盖退款自身所在账期。
+    """
+    ids = {int(item) for item in changed_ids if item is not None}
+    if not ids:
+        return []
+    pairs = detect_refund_pairs(transactions)
+    originals = {
+        txn.id: txn
+        for txn in transactions
+        if txn.id is not None and txn.direction is Direction.EXPENSE
+    }
+    moments: list[datetime] = []
+    for pair in pairs:
+        if pair.refund_id not in ids:
+            continue
+        original = originals.get(pair.original_id)
+        if original is not None:
+            moments.append(original.occurred_at)
+    return moments
 
 
 def notify_periods(
