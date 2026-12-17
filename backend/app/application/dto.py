@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 
 from app.domain.entities import (
     Category,
@@ -41,6 +41,9 @@ class UpdateTransactionCommand:
     clear_category: bool = False
     recategorize: bool = False
     is_duplicate: bool | None = None
+    # 人工关联/取消退款原单（显式传 refundOfTransactionId 为 null 等价于取消）
+    refund_of_transaction_id: int | None = None
+    clear_refund_link: bool = False
 
 
 @dataclass(frozen=True)
@@ -155,6 +158,13 @@ class StatsSummaryData:
     duplicate_count: int = 0
     # 净结余 = 总支出 − 总收入（现金流口径，接口字段名保持不变）
     net_balance_cents: int = 0
+    # 实际账期区间（含起止本地日期，O2）
+    period_start: date | None = None
+    period_end: date | None = None
+    # 退款超过原单、未计入消费抵扣的金额与原单数量（G3）
+    refund_excess_cents: int = 0
+    refund_excess_count: int = 0
+    warnings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

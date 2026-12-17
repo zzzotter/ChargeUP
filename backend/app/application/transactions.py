@@ -6,6 +6,8 @@ import hashlib
 import logging
 from collections import defaultdict
 from collections.abc import Callable, Sequence
+from dataclasses import replace
+from datetime import timedelta
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -25,8 +27,15 @@ from app.application.dto import (
     SuspectedDuplicate,
     UpdateTransactionCommand,
 )
-from app.application.notifications import PeriodHook, linked_original_moments, notify_periods
+from app.application.notifications import PeriodHook, notify_periods
 from app.application.periods import local_date, local_day_bounds, start_day_of, to_utc
+from app.application.refund_links import (
+    RefundLinkChange,
+    linked_original_moments_for_ids,
+    original_moments_for_ids,
+    reconcile_refund_links,
+    refund_excess_for_original,
+)
 from app.domain.entities import CategoryRule, Transaction
 from app.domain.enums import CategorySource, Direction, Source
 from app.domain.errors import (
@@ -40,6 +49,7 @@ from app.domain.errors import (
 from app.domain.ports.clock import Clock
 from app.domain.ports.repositories import TransactionFilter, UnitOfWork
 from app.domain.services.categorization import normalize_text
+from app.domain.services.refunds import DEFAULT_REFUND_WINDOW
 
 LOGGER = logging.getLogger(__name__)
 
@@ -56,12 +66,16 @@ class TransactionService:
         tz: ZoneInfo,
         on_change: Sequence[PeriodHook] = (),
         start_day: Callable[[], int] | None = None,
+        refund_window_days: int = 7,
     ) -> None:
         self._uow_factory = uow_factory
         self._clock = clock
         self._tz = tz
         self._on_change = tuple(on_change)
         self._start_day_resolver = start_day
+        self._refund_window = timedelta(
+            days=refund_window_days if refund_window_days > 0 else DEFAULT_REFUND_WINDOW.days
+        )
 
     # ------------------------------------------------------------------ 创建
 
@@ -76,8 +90,7 @@ class TransactionService:
         if not ids:
             return []
         with self._uow_factory() as uow:
-            scope = uow.transactions.list_all()
-        return linked_original_moments(scope, ids)
+            return linked_original_moments_for_ids(uow, ids)
 
     def create(self, command: CreateTransactionCommand) -> Transaction:
         return self.create_or_replay(command)[0]
@@ -166,8 +179,16 @@ class TransactionService:
     ) -> tuple[Transaction, bool]:
         try:
             saved = uow.transactions.add(transaction)
+            # 写入即持久化退款关联，只重算本次交易涉及的候选范围（S2/O-R1）
+            reconcile_refund_links(
+                uow,
+                self._clock.now(),
+                self._refund_window,
+                changes=[RefundLinkChange(before=None, after=saved)],
+            )
             uow.commit()
-            return saved, False
+            refreshed = uow.transactions.get(saved.id) if saved.id is not None else None
+            return refreshed or saved, False
         except IntegrityError:
             uow.rollback()
             if idempotent_external_id is None:
@@ -207,16 +228,30 @@ class TransactionService:
         rows: Sequence[ScreenshotRow],
         skipped_client_ids: Sequence[str] = (),
     ) -> ScreenshotImportResult:
-        """截图候选批量入账：source=SCREENSHOT，系统生成 external_id。"""
+        """截图候选批量入账：source=SCREENSHOT，服务端按 clientId 幂等去重。"""
         skipped_ids = {item for item in skipped_client_ids if item}
         skipped = 0
         moments = []
         created_ids: list[int | None] = []
+        created_transactions: list[Transaction] = []
         failures: list[RowFailure] = []
         created = 0
         with self._uow_factory() as uow:
             row_days: dict[int, object] = {}
             day_ranges: dict[object, tuple] = {}
+            deterministic_ids = {
+                _screenshot_external_id(row.client_id)
+                for row in rows
+                if (row.client_id or "").strip()
+            }
+            existing_external = (
+                uow.transactions.existing_external_ids(
+                    Source.SCREENSHOT, sorted(deterministic_ids)
+                )
+                if deterministic_ids
+                else set()
+            )
+            batch_external: set[str] = set()
             for row in rows:
                 moment = to_utc(row.occurred_at, self._tz)
                 day = local_date(moment, self._tz)
@@ -228,10 +263,18 @@ class TransactionService:
                 for candidate in uow.transactions.list_in_ranges(list(day_ranges.values())):
                     existing_by_day[local_date(candidate.occurred_at, self._tz)].append(candidate)
 
+            now = self._clock.now()
             for row in rows:
                 if row.client_id and row.client_id in skipped_ids:
                     skipped += 1
                     continue
+                external_id = _screenshot_external_id(row.client_id)
+                has_client_id = bool((row.client_id or "").strip())
+                if has_client_id:
+                    # 相同 clientId 重放（网络抖动/重复点击）由服务端跳过，而非交给客户端预判
+                    if external_id in existing_external or external_id in batch_external:
+                        skipped += 1
+                        continue
                 if row.amount_cents <= 0:
                     failures.append(RowFailure(row.client_id, "金额必须大于 0"))
                     continue
@@ -250,7 +293,7 @@ class TransactionService:
                 )
                 transaction = Transaction(
                     source=Source.SCREENSHOT,
-                    external_id=f"{_SCREENSHOT_PREFIX}{uuid4().hex}",
+                    external_id=external_id,
                     amount_cents=row.amount_cents,
                     direction=row.direction,
                     occurred_at=to_utc(row.occurred_at, self._tz),
@@ -259,14 +302,27 @@ class TransactionService:
                     category_id=decision.category_id,
                     category_source=decision.source,
                     is_duplicate=is_duplicate,
-                    created_at=self._clock.now(),
-                    updated_at=self._clock.now(),
+                    created_at=now,
+                    updated_at=now,
                 )
                 saved = uow.transactions.add(transaction)
+                if has_client_id:
+                    batch_external.add(external_id)
                 existing_by_day[day].append(saved)
                 moments.append(saved.occurred_at)
                 created_ids.append(saved.id)
+                created_transactions.append(saved)
                 created += 1
+            if created:
+                reconcile_refund_links(
+                    uow,
+                    now,
+                    self._refund_window,
+                    changes=[
+                        RefundLinkChange(before=None, after=txn)
+                        for txn in created_transactions
+                    ],
+                )
             uow.commit()
 
         if moments:
@@ -320,17 +376,30 @@ class TransactionService:
 
             self._validate_update_choices(command)
             original_moment = transaction.occurred_at
-            old_linked_moments = linked_original_moments(
-                uow.transactions.list_all(), [transaction_id]
+            before = replace(transaction)
+            old_linked_moments = original_moments_for_ids(
+                uow,
+                [before.refund_of_transaction_id]
+                if before.direction is Direction.INCOME
+                else [],
             )
             self._apply_scalar_updates(uow, transaction, command)
             self._apply_category_update(uow, transaction, command)
+            self._apply_refund_link_update(uow, transaction, command)
 
-            transaction.updated_at = self._clock.now()
-            saved = uow.transactions.update(transaction)
-            new_linked_moments = linked_original_moments(
-                uow.transactions.list_all(), [transaction_id]
+            now = self._clock.now()
+            transaction.updated_at = now
+            uow.transactions.update(transaction)
+            changed_links = reconcile_refund_links(
+                uow,
+                now,
+                self._refund_window,
+                changes=[RefundLinkChange(before=before, after=replace(transaction))],
             )
+            new_linked_moments = linked_original_moments_for_ids(
+                uow, [transaction_id, *changed_links]
+            )
+            saved = uow.transactions.get(transaction_id) or transaction
             uow.commit()
 
         notify_periods(
@@ -351,6 +420,8 @@ class TransactionService:
         ]
         if sum(choices) > 1:
             raise ValidationError("categoryId、清空分类、重新分类三者互斥，只能提供一个")
+        if command.clear_refund_link and command.refund_of_transaction_id is not None:
+            raise ValidationError("退款关联与取消退款关联互斥，只能提供一个")
 
     def _apply_scalar_updates(
         self,
@@ -404,6 +475,58 @@ class TransactionService:
             transaction.category_id = decision.category_id
             transaction.category_source = decision.source
 
+    @staticmethod
+    def _apply_refund_link_update(
+        uow: UnitOfWork,
+        transaction: Transaction,
+        command: UpdateTransactionCommand,
+    ) -> None:
+        if command.clear_refund_link:
+            transaction.refund_of_transaction_id = None
+            if transaction.direction is Direction.INCOME:
+                transaction.refund_link_suppressed = True
+            return
+        if command.refund_of_transaction_id is None:
+            return
+        if transaction.direction is not Direction.INCOME:
+            raise ValidationError("只有收入交易可以关联退款原单")
+        target_id = command.refund_of_transaction_id
+        if target_id == transaction.id:
+            raise ValidationError("不能将交易关联为自身的退款")
+        target = uow.transactions.get(target_id)
+        if target is None:
+            raise NotFoundError(f"原单 {target_id} 不存在")
+        if target.direction is not Direction.EXPENSE:
+            raise ValidationError("退款原单必须为支出交易")
+        transaction.refund_of_transaction_id = target.id
+        transaction.refund_link_suppressed = False
+
+    def refund_warnings(self, transaction_id: int) -> list[str]:
+        """返回与当前交易退款抵扣相关的提示（超额退款等，G3/O4）。"""
+        with self._uow_factory() as uow:
+            transaction = uow.transactions.get(transaction_id)
+            if transaction is None or transaction.is_deleted:
+                return []
+            originals: list[Transaction] = []
+            if transaction.direction is Direction.EXPENSE:
+                originals.append(transaction)
+            elif (
+                transaction.direction is Direction.INCOME
+                and transaction.refund_of_transaction_id is not None
+            ):
+                original = uow.transactions.get(transaction.refund_of_transaction_id)
+                if original is not None:
+                    originals.append(original)
+            warnings: list[str] = []
+            for original in originals:
+                excess = refund_excess_for_original(uow, original, self._refund_window)
+                if excess > 0:
+                    warnings.append(
+                        "退款超过原单，超出部分 "
+                        f"{_format_yuan(excess)} 元未计入消费抵扣"
+                    )
+        return list(dict.fromkeys(warnings))
+
     def soft_delete(self, transaction_id: int, *, hard: bool = False) -> None:
         """财务记录禁止物理删除，只写 deleted_at。"""
         if hard:
@@ -413,12 +536,23 @@ class TransactionService:
             if transaction is None or transaction.is_deleted:
                 raise NotFoundError(f"交易 {transaction_id} 不存在")
             # 软删除后退款不再进入全量配对，必须在写删除标记前收集原单账期
-            linked_moments = linked_original_moments(
-                uow.transactions.list_all(), [transaction_id]
+            before = replace(transaction)
+            linked_moments = original_moments_for_ids(
+                uow,
+                [before.refund_of_transaction_id]
+                if before.direction is Direction.INCOME
+                else [],
             )
-            transaction.soft_delete(self._clock.now())
+            now = self._clock.now()
+            transaction.soft_delete(now)
             transaction.updated_at = transaction.deleted_at
             saved = uow.transactions.update(transaction)
+            reconcile_refund_links(
+                uow,
+                now,
+                self._refund_window,
+                changes=[RefundLinkChange(before=before, after=replace(transaction))],
+            )
             uow.commit()
 
         notify_periods(
@@ -438,19 +572,35 @@ class TransactionService:
         deleted = 0
         with self._uow_factory() as uow:
             found = {item.id: item for item in uow.transactions.get_many(ids)}
-            linked_moments = linked_original_moments(
-                uow.transactions.list_all(),
-                [item.id for item in found.values() if not item.is_deleted],
-            )
+            targets: list[Transaction] = []
             for transaction_id in ids:
                 transaction = found.get(transaction_id)
                 if transaction is None or transaction.is_deleted:
                     continue
+                targets.append(transaction)
+            before_snapshots = {item.id: replace(item) for item in targets}
+            linked_original_ids = [
+                before.refund_of_transaction_id
+                for before in before_snapshots.values()
+                if before.direction is Direction.INCOME
+            ]
+            linked_moments = original_moments_for_ids(uow, linked_original_ids)
+            changes: list[RefundLinkChange] = []
+            for transaction in targets:
+                before = before_snapshots.get(transaction.id)
                 transaction.soft_delete(now)
                 transaction.updated_at = transaction.deleted_at
                 uow.transactions.update(transaction)
                 moments.append(transaction.occurred_at)
                 deleted += 1
+                if before is not None:
+                    changes.append(
+                        RefundLinkChange(before=before, after=replace(transaction))
+                    )
+            if deleted:
+                reconcile_refund_links(
+                    uow, now, self._refund_window, changes=changes
+                )
             uow.commit()
 
         if moments:
@@ -467,9 +617,19 @@ class TransactionService:
             transaction = uow.transactions.get(transaction_id, include_deleted=True)
             if transaction is None:
                 raise NotFoundError(f"交易 {transaction_id} 不存在")
+            before = replace(transaction)
+            now = self._clock.now()
             transaction.deleted_at = None
-            transaction.updated_at = self._clock.now()
+            transaction.updated_at = now
             saved = uow.transactions.update(transaction)
+            reconcile_refund_links(
+                uow,
+                now,
+                self._refund_window,
+                changes=[RefundLinkChange(before=before, after=replace(transaction))],
+            )
+            refreshed = uow.transactions.get(transaction_id)
+            saved = refreshed or saved
             uow.commit()
 
         notify_periods(
@@ -686,3 +846,19 @@ def _merchants_compatible(left: str, right: str) -> bool:
     if not a or not b:
         return True
     return a == b or a in b or b in a
+
+
+def _screenshot_external_id(client_id: str | None) -> str:
+    """clientId 派生确定性 external_id，供服务端幂等去重（G2）。"""
+    raw = (client_id or "").strip()
+    if not raw:
+        return f"{_SCREENSHOT_PREFIX}{uuid4().hex}"
+    candidate = f"{_SCREENSHOT_PREFIX}{raw}"
+    if len(candidate) <= 128:
+        return candidate
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    return f"{_SCREENSHOT_PREFIX}H-{digest[:48]}"
+
+
+def _format_yuan(cents: int) -> str:
+    return f"{(cents or 0) / 100:.2f}"

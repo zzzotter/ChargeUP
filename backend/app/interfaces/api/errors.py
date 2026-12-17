@@ -101,6 +101,28 @@ def _error_body(
     return {"code": code, "message": message, "details": payload}
 
 
+def _length_unit(error: dict, *, is_short: bool) -> tuple[str, str]:
+    """按字段类型返回数量词与提示模板（数组用「条/项」，字符串用「字符」）。"""
+    error_type = str(error.get("type") or "")
+    ctx = error.get("ctx") or {}
+    field_type = str(ctx.get("field_type") or "").lower()
+    input_value = error.get("input")
+    if error_type.startswith("list_") or field_type in {
+        "list",
+        "tuple",
+        "set",
+        "frozenset",
+        "deque",
+        "sequence",
+    }:
+        return "条", ("至少" if is_short else "最多")
+    if isinstance(input_value, (list, tuple, set, frozenset)):
+        return "条", ("至少" if is_short else "最多")
+    if isinstance(input_value, dict) or field_type == "dict":
+        return "项", ("至少" if is_short else "最多")
+    return "个字符", ("长度不能少于" if is_short else "长度不能超过")
+
+
 def _translate_validation_error(error: dict) -> dict:
     message = str(error.get("msg") or "")
     loc = list(error.get("loc") or ())
@@ -111,10 +133,16 @@ def _translate_validation_error(error: dict) -> dict:
     else:
         error_type = str(error.get("type"))
         ctx = error.get("ctx") or {}
-        if error_type in ("too_short", "string_too_short") and ctx.get("min_length") is not None:
-            message = f"长度不能少于 {ctx['min_length']} 个字符"
-        elif error_type in ("too_long", "string_too_long") and ctx.get("max_length") is not None:
-            message = f"长度不能超过 {ctx['max_length']} 个字符"
+        if error_type in ("too_short", "string_too_short", "list_too_short") and ctx.get(
+            "min_length"
+        ) is not None:
+            unit, verb = _length_unit(error, is_short=True)
+            message = f"{verb} {ctx['min_length']} {unit}"
+        elif error_type in ("too_long", "string_too_long", "list_too_long") and ctx.get(
+            "max_length"
+        ) is not None:
+            unit, verb = _length_unit(error, is_short=False)
+            message = f"{verb} {ctx['max_length']} {unit}"
         elif error_type == "string_pattern_mismatch":
             # 不把正则原文暴露给最终用户；已知字段给出业务化描述
             field = str(loc[-1]) if loc else ""

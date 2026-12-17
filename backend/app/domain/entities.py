@@ -54,6 +54,8 @@ class Transaction:
     category_id: int | None = None
     category_source: CategorySource | None = None
     refund_of_transaction_id: int | None = None
+    # 用户人工取消退款关联后置 True：后续自动配对不再把该收入判为退款
+    refund_link_suppressed: bool = False
     is_duplicate: bool = False
     id: int | None = None
     deleted_at: datetime | None = None

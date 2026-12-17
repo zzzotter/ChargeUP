@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query
 
-from app.domain.entities import Budget
 from app.domain.errors import NotFoundError
 from app.interfaces.api.deps import Container, get_container
 from app.interfaces.api.schemas import BudgetRead, BudgetUpsertRequest, budget_to_read

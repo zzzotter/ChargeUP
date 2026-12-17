@@ -75,6 +75,13 @@ class TransactionModel(Base):
         Index("ix_transactions_occurred_at", "occurred_at"),
         Index("ix_transactions_category_id", "category_id"),
         Index("ix_transactions_refund_of", "refund_of_transaction_id"),
+        # 统计/列表常用：未删除 + 发生时间区间 + 方向（O1）
+        Index(
+            "ix_transactions_deleted_occurred_direction",
+            "deleted_at",
+            "occurred_at",
+            "direction",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -91,6 +98,9 @@ class TransactionModel(Base):
     category_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
     refund_of_transaction_id: Mapped[int | None] = mapped_column(
         ForeignKey("transactions.id", ondelete="SET NULL"), nullable=True
+    )
+    refund_link_suppressed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
     )
     is_duplicate: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()

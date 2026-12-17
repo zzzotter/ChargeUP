@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo
 
 from app.domain.entities import Transaction
 from app.domain.enums import Direction
-from app.domain.services.refunds import RefundPair, aggregate_refund_totals
+from app.domain.services.refunds import RefundPair, aggregate_refund_excess, aggregate_refund_totals
 from app.domain.time import as_utc
 
 _PERIOD_RE = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
@@ -55,6 +55,9 @@ class MonthlyReport:
     refund_pair_count: int
     # 消费口径：支出扣除归集到各原单的全部实际退款后的金额（转账不计）
     actual_expense_cents: int = 0
+    # 退款超过原单、未计入消费抵扣的金额与原单数量（G3）
+    refund_excess_cents: int = 0
+    refund_excess_count: int = 0
     # 计入总收入的退款笔数（总额法下不再剔除退款）
     refund_income_count: int = 0
     transfer_count: int = 0
@@ -118,6 +121,7 @@ def build_monthly_report(
     tzinfo: ZoneInfo,
     start_day: int = 1,
     refund_totals_by_original: Mapping[int, int] | None = None,
+    refund_excess_by_original: Mapping[int, int] | None = None,
 ) -> MonthlyReport:
     _validate_start_day(start_day)
     # 退款对只用来标注「这笔收入是退款」，不再参与总额法剔除（总额法）
@@ -127,9 +131,13 @@ def build_monthly_report(
     # 未传入时退化为按当前入参交易与退款对推导，兼容既有直接调用。
     if refund_totals_by_original is None:
         refund_totals_by_original = aggregate_refund_totals(transactions, refund_pairs)
+    if refund_excess_by_original is None:
+        refund_excess_by_original = aggregate_refund_excess(transactions, refund_pairs)
 
     expense_cents = 0
     actual_expense_cents = 0
+    refund_excess_cents = 0
+    refund_excess_count = 0
     income_cents = 0
     refund_cents = 0
     refunded_expense_cents = 0
@@ -163,6 +171,14 @@ def build_monthly_report(
             else 0
         )
         actual_expense_cents += txn.amount_cents - refunded
+        excess = (
+            max(0, refund_excess_by_original.get(txn.id, 0))
+            if txn.id is not None
+            else 0
+        )
+        if excess:
+            refund_excess_cents += excess
+            refund_excess_count += 1
         if txn.id is not None and txn.id in original_ids:
             refunded_expense_cents += txn.amount_cents
         counted += 1
@@ -204,6 +220,8 @@ def build_monthly_report(
         counted_transactions=counted,
         refund_pair_count=len(refund_pairs),
         actual_expense_cents=actual_expense_cents,
+        refund_excess_cents=refund_excess_cents,
+        refund_excess_count=refund_excess_count,
         refund_income_count=refund_income_count,
         transfer_count=transfer_count,
         by_category=tuple(slices),

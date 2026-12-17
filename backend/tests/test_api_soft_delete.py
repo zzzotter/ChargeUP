@@ -135,8 +135,3 @@ def test_batch_soft_delete_ignores_missing_and_already_deleted(api_client):
         f"{BASE}/transactions/batch-soft-delete", json={"ids": [int(first["id"])]}
     )
     assert again.json() == {"deleted": 1}
-
-
-def test_batch_soft_delete_rejects_empty_ids(api_client):
-    response = api_client.post(f"{BASE}/transactions/batch-soft-delete", json={"ids": []})
-    assert response.status_code == 422

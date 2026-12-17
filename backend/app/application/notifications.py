@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Iterable, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from app.application.periods import period_of
 from app.domain.entities import Transaction
 from app.domain.enums import Direction
-from app.domain.services.refunds import detect_refund_pairs
+from app.domain.services.refunds import DEFAULT_REFUND_WINDOW, detect_refund_pairs
 
 LOGGER = logging.getLogger(__name__)
 
@@ -18,7 +18,9 @@ PeriodHook = Callable[[str], None]
 
 
 def linked_original_moments(
-    transactions: Sequence[Transaction], changed_ids: Iterable[int | None]
+    transactions: Sequence[Transaction],
+    changed_ids: Iterable[int | None],
+    window: timedelta = DEFAULT_REFUND_WINDOW,
 ) -> list[datetime]:
     """退款变更时返回被退款原单的发生时间，用于同步复核原单所在账期的预算。
 
@@ -28,7 +30,7 @@ def linked_original_moments(
     ids = {int(item) for item in changed_ids if item is not None}
     if not ids:
         return []
-    pairs = detect_refund_pairs(transactions)
+    pairs = detect_refund_pairs(transactions, window)
     originals = {
         txn.id: txn
         for txn in transactions

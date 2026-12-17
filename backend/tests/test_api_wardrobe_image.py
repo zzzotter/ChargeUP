@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import shutil
 import tempfile
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from PIL import Image
 
 BASE = "/api/v1"
 
@@ -29,13 +31,21 @@ def image_client(client_factory, uploads_dir):
     with client_factory(uploads_dir=str(uploads_dir)) as client:
         yield client
 
-# 最小的合法 PNG（1x1，透明）与 JPEG / WebP 文件头，够用来验证文件头嗅探
+# 最小的合法 PNG（1x1，透明）与结构完整的 JPEG / WebP（G1 要求结构校验而不仅是魔数）
 PNG_1PX = bytes.fromhex(
     "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4"
     "890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082"
 )
-JPEG_HEAD = b"\xff\xd8\xff\xe0" + b"\x00" * 60
-WEBP_HEAD = b"RIFF" + b"\x24\x00\x00\x00" + b"WEBP" + b"VP8 " + b"\x00" * 40
+
+
+def _make_image(fmt: str) -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (1, 1), (255, 0, 0)).save(buffer, fmt)
+    return buffer.getvalue()
+
+
+JPEG_1PX = _make_image("JPEG")
+WEBP_1PX = _make_image("WEBP")
 
 
 def upload(client, payload: bytes, filename: str = "item.png", content_type: str = "image/png"):
@@ -71,13 +81,25 @@ def test_upload_is_content_addressed(image_client):
 
 
 def test_upload_accepts_jpeg_and_webp(image_client):
-    jpeg = upload(image_client, JPEG_HEAD, filename="a.jpg", content_type="image/jpeg")
-    webp = upload(image_client, WEBP_HEAD, filename="a.webp", content_type="image/webp")
+    jpeg = upload(image_client, JPEG_1PX, filename="a.jpg", content_type="image/jpeg")
+    webp = upload(image_client, WEBP_1PX, filename="a.webp", content_type="image/webp")
 
     assert jpeg.status_code == 200
     assert jpeg.json()["imageUrl"].endswith(".jpg")
     assert webp.status_code == 200
     assert webp.json()["imageUrl"].endswith(".webp")
+
+
+def test_upload_rejects_magic_only_corrupt_images(image_client):
+    # 只有 PNG 文件头 + 垃圾数据，Pillow verify/load 失败，必须拒绝落盘（G1）
+    bad_png = upload(image_client, b"\x89PNG\r\n\x1a\nGARBAGE", filename="bad.png")
+    assert bad_png.status_code == 422
+    assert bad_png.json()["code"] == "VALIDATION_ERROR"
+
+    truncated_jpeg = upload(image_client, JPEG_1PX[:20], filename="bad.jpg")
+    assert truncated_jpeg.status_code == 422
+    truncated_webp = upload(image_client, WEBP_1PX[:20], filename="bad.webp")
+    assert truncated_webp.status_code == 422
 
 
 def test_upload_rejects_non_image(image_client):

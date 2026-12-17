@@ -3,9 +3,18 @@
 from __future__ import annotations
 
 import hashlib
+import io
 from datetime import UTC, datetime, timedelta
 
+from PIL import Image
+
 _BASE = "/api/v1"
+
+
+def _make_image(fmt: str) -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (1, 1), (255, 0, 0)).save(buffer, fmt)
+    return buffer.getvalue()
 
 
 def _iso(days_ago: int = 0) -> str:
@@ -76,7 +85,7 @@ def test_wardrobe_image_upload_serves_static_file_and_associates_item(
     client_factory, tmp_path
 ):
     upload_dir = tmp_path / "uploads"
-    content = b"\xff\xd8\xff\xe0fake-jpeg-bytes"
+    content = _make_image("JPEG")
     with client_factory(upload_dir=str(upload_dir)) as client:
         uploaded = client.post(
             f"{_BASE}/wardrobe-items/image",
@@ -139,9 +148,11 @@ def test_wardrobe_image_upload_rejects_invalid_type_empty_and_oversize(
         assert "大小限制" in oversize.json()["message"]
         assert oversize.json()["details"]["errors"][0]["loc"] == ["body", "file"]
 
+    # 结构校验要求真实可解码图片，单独使用正常上限验证合法 WebP 可通过
+    with client_factory(upload_dir=str(tmp_path / "uploads")) as client:
         accepted = client.post(
             f"{_BASE}/wardrobe-items/image",
-            files={"file": ("small.webp", b"RIFF\x00\x00\x00\x00WEBP", "image/webp")},
+            files={"file": ("small.webp", _make_image("WEBP"), "image/webp")},
         )
         assert accepted.status_code == 200
         assert accepted.json()["imageUrl"].endswith(".webp")
@@ -168,7 +179,7 @@ def test_wardrobe_image_upload_rejects_fake_magic_content(client_factory, tmp_pa
 
 def test_wardrobe_image_upload_deduplicates_same_content(client_factory, tmp_path):
     upload_dir = tmp_path / "uploads"
-    content = b"\xff\xd8\xff\xe0same-image-bytes"
+    content = _make_image("JPEG")
     with client_factory(upload_dir=str(upload_dir)) as client:
         first = client.post(
             f"{_BASE}/wardrobe-items/image",

@@ -70,9 +70,27 @@ class TransactionRepository(Protocol):
         ranges: Sequence[tuple[datetime, datetime]],
         *,
         include_deleted: bool = False,
+        direction: Direction | None = None,
+        inclusive: bool = False,
     ) -> list[Transaction]: ...
 
     def existing_external_ids(self, source: Source, external_ids: Sequence[str]) -> set[str]: ...
+
+    def list_linked_refunds(self, original_ids: Sequence[int]) -> list[Transaction]:
+        """未删除且 refund_of_transaction_id 指向给定原单的退款流水。"""
+        ...
+
+    def list_by_external_ids(
+        self, external_ids: Sequence[str], *, direction: Direction | None = None
+    ) -> list[Transaction]:
+        """按外部单号精确匹配未删除交易（可选方向），用于增量退款关联。"""
+        ...
+
+    def list_with_external_prefixes(
+        self, prefixes: Sequence[str], *, direction: Direction | None = None
+    ) -> list[Transaction]:
+        """外部单号以任一前缀开头的未删除交易（订单号派生退款增量匹配）。"""
+        ...
 
     def count_by_category(self, category_id: int) -> int:
         """引用该分类的交易数（含软删除），用于删除分类前的 409 判定。"""

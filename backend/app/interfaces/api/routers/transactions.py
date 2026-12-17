@@ -259,10 +259,15 @@ def get_transaction(
     include_deleted: bool = Query(default=False, alias="includeDeleted"),
     container: Container = Depends(get_container),
 ) -> TransactionRead:
-    return transaction_to_read(
-        container.transactions.get(transaction_id, include_deleted=include_deleted),
-        container.tz,
+    transaction = container.transactions.get(
+        transaction_id, include_deleted=include_deleted
     )
+    warnings = (
+        []
+        if transaction.is_deleted
+        else container.transactions.refund_warnings(transaction_id)
+    )
+    return transaction_to_read(transaction, container.tz, warnings=warnings)
 
 
 @router.patch("/{transaction_id}", response_model=TransactionRead, summary="编辑交易")
@@ -281,9 +286,14 @@ def update_transaction(
         clear_category=payload.clears_category,
         recategorize=payload.recategorize,
         is_duplicate=payload.is_duplicate,
+        refund_of_transaction_id=payload.refund_of_transaction_id,
+        clear_refund_link=payload.clears_refund_link,
     )
+    saved = container.transactions.update(transaction_id, command)
     return transaction_to_read(
-        container.transactions.update(transaction_id, command), container.tz
+        saved,
+        container.tz,
+        warnings=container.transactions.refund_warnings(transaction_id),
     )
 
 

@@ -21,8 +21,13 @@ from app.application.dto import (
     ScreenshotImportResult,
     ScreenshotRow,
 )
-from app.application.notifications import PeriodHook, linked_original_moments, notify_periods
+from app.application.notifications import PeriodHook, notify_periods
 from app.application.periods import start_day_of
+from app.application.refund_links import (
+    RefundLinkChange,
+    linked_original_moments_for_ids,
+    reconcile_refund_links,
+)
 from app.application.transactions import TransactionService
 from app.domain.entities import ImportFailure, ImportRecord, Transaction
 from app.domain.enums import Direction, Source
@@ -30,7 +35,6 @@ from app.domain.errors import ConflictError, NotFoundError
 from app.domain.ports.clock import Clock
 from app.domain.ports.repositories import UnitOfWork
 from app.domain.services.csv_parser import parse_bill
-from app.domain.services.refunds import detect_refund_pairs
 
 LOGGER = logging.getLogger(__name__)
 
@@ -191,7 +195,16 @@ class ImportService:
             saved_candidates: list[Transaction] = []
             if candidates:
                 saved_candidates = uow.transactions.add_many(candidates)
-                self._link_refunds(uow, saved_candidates, now)
+                # 导入写入即持久化退款关联，仅重算本次导入涉及的候选范围（S2/O-R1）
+                reconcile_refund_links(
+                    uow,
+                    now,
+                    self._refund_window,
+                    changes=[
+                        RefundLinkChange(before=None, after=txn)
+                        for txn in saved_candidates
+                    ],
+                )
             saved_record = uow.imports.add(record)
             record_id = saved_record.id
             uow.commit()
@@ -219,53 +232,18 @@ class ImportService:
         moments = [txn.occurred_at for txn in candidates]
         if saved_candidates and self._on_change:
             with self._uow_factory() as uow:
-                scope = uow.transactions.list_all()
-            moments.extend(
-                linked_original_moments(scope, [txn.id for txn in saved_candidates])
-            )
+                moments.extend(
+                    linked_original_moments_for_ids(
+                        uow,
+                        [txn.id for txn in saved_candidates],
+                    )
+                )
         notify_periods(
             self._on_change,
             moments,
             self._tz,
             self._billing_start_day(),
         )
-
-    def _link_refunds(
-        self, uow: UnitOfWork, saved_candidates: Sequence[Transaction], now
-    ) -> None:
-        """把新导入的退款流水与原支出建立 refund_of_transaction_id 关联。
-
-        退款可能跨月甚至更久才到账，订单号派生关系也不受时间窗口限制，
-        因此这里取全量未删除交易参与配对，时间窗口仅作为启发式匹配的优先级参考。
-        """
-        if not saved_candidates:
-            return
-        scope = uow.transactions.list_all()
-        self._apply_refund_links(uow, scope, saved_candidates, now)
-
-    def _apply_refund_links(
-        self,
-        uow: UnitOfWork,
-        scope: Sequence[Transaction],
-        saved_candidates: Sequence[Transaction],
-        now,
-    ) -> None:
-        pairs = detect_refund_pairs(scope, self._refund_window)
-        if not pairs:
-            return
-        by_id = {txn.id: txn for txn in scope if txn.id is not None}
-        saved_ids = {txn.id for txn in saved_candidates if txn.id is not None}
-        for pair in pairs:
-            if pair.original_id not in saved_ids and pair.refund_id not in saved_ids:
-                continue
-            refund = by_id.get(pair.refund_id)
-            if refund is None:
-                continue
-            if refund.refund_of_transaction_id == pair.original_id:
-                continue
-            refund.refund_of_transaction_id = pair.original_id
-            refund.updated_at = now
-            uow.transactions.update(refund)
 
     def create_screenshot_candidates(
         self,

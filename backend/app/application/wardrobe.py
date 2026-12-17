@@ -18,6 +18,7 @@ from app.domain.entities import WardrobeItem
 from app.domain.errors import NotFoundError, ValidationError
 from app.domain.ports.clock import Clock
 from app.domain.ports.repositories import UnitOfWork
+from app.domain.services.image_validation import validated_image_extension
 from app.domain.time import as_utc
 
 _SORT_FIELDS = {"purchasedAt", "dailyCost", "category"}
@@ -92,7 +93,7 @@ class WardrobeService:
                 f"图片超过大小限制（{self._image_max_bytes / (1024 * 1024):g}MB）"
             )
         if not _is_real_image(content, suffix):
-            raise ValidationError("文件内容与图片格式不符")
+            raise ValidationError("文件内容与图片格式不符或图片已损坏")
         digest = hashlib.sha256(content).hexdigest()
         existing_url = self._find_existing_image(digest)
         if existing_url is not None:
@@ -236,14 +237,10 @@ class WardrobeService:
 
 
 def _is_real_image(content: bytes, suffix: str) -> bool:
-    """按文件头魔数校验真实图片格式，避免仅凭扩展名落盘任意内容。"""
-    if suffix == ".png":
-        return content.startswith(b"\x89PNG\r\n\x1a\n")
-    if suffix in (".jpg", ".jpeg"):
-        return content.startswith(b"\xff\xd8\xff")
-    if suffix == ".webp":
-        return len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP"
-    return False
+    """校验图片文件头与结构完整性，避免损坏图片或仅伪造魔数的内容落盘。"""
+    expected = "jpg" if suffix in (".jpg", ".jpeg") else suffix.lstrip(".")
+    detected = validated_image_extension(content)
+    return detected is not None and detected == expected
 
 
 def _parse_sort(raw: str) -> tuple[str, bool]:

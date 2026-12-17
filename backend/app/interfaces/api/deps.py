@@ -70,6 +70,7 @@ class Container:
             self.tz,
             on_change=(self.budgets.ensure_events,),
             start_day=start_day,
+            refund_window_days=settings.refund_window_days,
         )
         self.imports = ImportService(
             uow_factory,

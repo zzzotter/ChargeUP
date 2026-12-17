@@ -48,6 +48,10 @@ from app.infrastructure.models import (
 _CHUNK = 500
 
 
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def _to_transaction(model: TransactionModel) -> Transaction:
     return Transaction(
         id=model.id,
@@ -61,6 +65,7 @@ def _to_transaction(model: TransactionModel) -> Transaction:
         category_id=model.category_id,
         category_source=CategorySource(model.category_source) if model.category_source else None,
         refund_of_transaction_id=model.refund_of_transaction_id,
+        refund_link_suppressed=bool(getattr(model, "refund_link_suppressed", False)),
         is_duplicate=bool(getattr(model, "is_duplicate", False)),
         deleted_at=as_utc(model.deleted_at) if model.deleted_at else None,
         created_at=as_utc(model.created_at) if model.created_at else None,
@@ -79,6 +84,7 @@ def _apply_transaction(model: TransactionModel, entity: Transaction) -> None:
     model.category_id = entity.category_id
     model.category_source = entity.category_source.value if entity.category_source else None
     model.refund_of_transaction_id = entity.refund_of_transaction_id
+    model.refund_link_suppressed = bool(entity.refund_link_suppressed)
     model.is_duplicate = bool(entity.is_duplicate)
     model.deleted_at = entity.deleted_at
     if entity.updated_at is not None:
@@ -411,15 +417,25 @@ class SqlAlchemyTransactionRepository:
         ranges: Sequence[tuple[datetime, datetime]],
         *,
         include_deleted: bool = False,
+        direction: Direction | None = None,
+        inclusive: bool = False,
     ) -> list[Transaction]:
-        """一次查询覆盖多个时间区间（查重按天批量取数，避免 N+1）。"""
+        """一次查询覆盖多个时间区间（查重按天批量取数、退款候选按窗口取数，避免 N+1）。"""
         if not ranges:
             return []
-        conditions = [and_(TransactionModel.occurred_at >= start, TransactionModel.occurred_at < end)
-                      for start, end in ranges]
+        upper = (
+            (lambda end: TransactionModel.occurred_at <= end)
+            if inclusive
+            else (lambda end: TransactionModel.occurred_at < end)
+        )
+        conditions = [
+            and_(TransactionModel.occurred_at >= start, upper(end)) for start, end in ranges
+        ]
         stmt = select(TransactionModel).where(or_(*conditions))
         if not include_deleted:
             stmt = stmt.where(TransactionModel.deleted_at.is_(None))
+        if direction is not None:
+            stmt = stmt.where(TransactionModel.direction == direction.value)
         stmt = stmt.order_by(TransactionModel.occurred_at.asc(), TransactionModel.id.asc())
         return [_to_transaction(model) for model in self._session.scalars(stmt).all()]
 
@@ -436,6 +452,77 @@ class SqlAlchemyTransactionRepository:
             ).all()
             found.update(rows)
         return found
+
+    def list_linked_refunds(self, original_ids: Sequence[int]) -> list[Transaction]:
+        wanted = [value for value in dict.fromkeys(original_ids) if value is not None]
+        if not wanted:
+            return []
+        found: dict[int, TransactionModel] = {}
+        for index in range(0, len(wanted), _CHUNK):
+            chunk = wanted[index : index + _CHUNK]
+            models = self._session.scalars(
+                select(TransactionModel).where(
+                    TransactionModel.deleted_at.is_(None),
+                    TransactionModel.refund_of_transaction_id.in_(chunk),
+                )
+            ).all()
+            for model in models:
+                found[model.id] = model
+        ordered = sorted(
+            found.values(), key=lambda model: (as_utc(model.occurred_at), model.id)
+        )
+        return [_to_transaction(model) for model in ordered]
+
+    def list_by_external_ids(
+        self, external_ids: Sequence[str], *, direction: Direction | None = None
+    ) -> list[Transaction]:
+        wanted = [value for value in dict.fromkeys(external_ids) if value]
+        if not wanted:
+            return []
+        found: dict[int, TransactionModel] = {}
+        for index in range(0, len(wanted), _CHUNK):
+            chunk = wanted[index : index + _CHUNK]
+            stmt = select(TransactionModel).where(
+                TransactionModel.deleted_at.is_(None),
+                TransactionModel.external_id.in_(chunk),
+            )
+            if direction is not None:
+                stmt = stmt.where(TransactionModel.direction == direction.value)
+            for model in self._session.scalars(stmt).all():
+                found[model.id] = model
+        ordered = sorted(
+            found.values(), key=lambda model: (as_utc(model.occurred_at), model.id)
+        )
+        return [_to_transaction(model) for model in ordered]
+
+    def list_with_external_prefixes(
+        self, prefixes: Sequence[str], *, direction: Direction | None = None
+    ) -> list[Transaction]:
+        wanted = [value for value in dict.fromkeys(prefixes) if value]
+        if not wanted:
+            return []
+        found: dict[int, TransactionModel] = {}
+        for index in range(0, len(wanted), 100):
+            chunk = wanted[index : index + 100]
+            stmt = select(TransactionModel).where(
+                TransactionModel.deleted_at.is_(None),
+                or_(
+                    *[
+                        TransactionModel.external_id.like(
+                            f"{_escape_like(prefix)}%", escape="\\"
+                        )
+                        for prefix in chunk
+                    ]
+                ),
+            )
+            if direction is not None:
+                stmt = stmt.where(TransactionModel.direction == direction.value)
+            for model in self._session.scalars(stmt).all():
+                found[model.id] = model
+        ordered = sorted(
+            found.values(), key=lambda model: (as_utc(model.occurred_at), model.id)
+        )
+        return [_to_transaction(model) for model in ordered]
 
 
 class SqlAlchemyCategoryRepository:

@@ -1,8 +1,8 @@
 """衣橱图片落盘存储（BE-04 / §5.2）。
 
 约定：
-- 只接受 jpg / png / webp，按**文件头**判别而不是扩展名，避免改后缀绕过校验；
-- 单张上限来自配置（默认 5MB），超限与类型不符都返回字段级 422；
+- 只接受 jpg / png / webp，按**文件头 + 结构完整性**判别而不是扩展名，避免改后缀绕过校验；
+- 单张上限来自配置（默认 5MB），超限与类型不符/损坏都返回字段级 422；
 - 文件名取内容 sha256 前 16 位，同一张图重复上传只落一份文件；
 - 对外地址形如 `/uploads/wardrobe/2026/12/<hash>.jpg`，由 `StaticFiles` 同源提供，
   前端无需额外域名（部署时把该目录挂在独立命名卷上即可重启不丢）。
@@ -16,10 +16,7 @@ from datetime import datetime
 from pathlib import Path
 
 from app.domain.errors import ValidationError
-
-# 允许的图片类型：不要依赖上传者声明的 content-type
-_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
-_JPEG_SIGNATURE = b"\xff\xd8\xff"
+from app.domain.services.image_validation import validated_image_extension
 
 
 @dataclass(frozen=True)
@@ -39,15 +36,8 @@ def invalid_image_error(reason: str) -> ValidationError:
 
 
 def detect_image_extension(data: bytes) -> str | None:
-    """按文件头判断图片类型，返回落盘扩展名；不是这三种图片时返回 None。"""
-    if data.startswith(_JPEG_SIGNATURE):
-        return "jpg"
-    if data.startswith(_PNG_SIGNATURE):
-        return "png"
-    # WebP：RIFF....WEBP
-    if len(data) >= 12 and data[0:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return "webp"
-    return None
+    """按文件头与结构完整性判断图片类型，返回落盘扩展名；无效图片返回 None。"""
+    return validated_image_extension(data)
 
 
 class ImageStore:
@@ -66,12 +56,12 @@ class ImageStore:
         if not data:
             raise invalid_image_error("图片文件为空，请重新选择")
 
-        extension = detect_image_extension(data)
-        if extension is None:
-            raise invalid_image_error("只支持 jpg / png / webp 图片")
-
         if len(data) > self._max_bytes:
             raise invalid_image_error(f"图片不能超过 {self._max_bytes // (1024 * 1024)}MB")
+
+        extension = detect_image_extension(data)
+        if extension is None:
+            raise invalid_image_error("只支持 jpg / png / webp 图片，且文件需完整可解码")
 
         digest = hashlib.sha256(data).hexdigest()
         relative = Path("wardrobe") / f"{now:%Y}" / f"{now:%m}" / f"{digest[:16]}.{extension}"

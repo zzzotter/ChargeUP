@@ -9,7 +9,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, tzinfo
+from datetime import date, datetime, tzinfo
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -148,6 +148,10 @@ class TransactionUpdateRequest(ApiModel):
     is_duplicate: bool | None = Field(
         default=None, description="显式传 true/false 可标记或取消疑似重复"
     )
+    refund_of_transaction_id: int | None = Field(
+        default=None, description="人工关联退款原单（支出交易 id）；显式传 null 等价于取消关联"
+    )
+    clear_refund_link: bool = False
 
     @field_validator("merchant")
     @classmethod
@@ -169,11 +173,21 @@ class TransactionUpdateRequest(ApiModel):
         explicit_null = "category_id" in self.model_fields_set and self.category_id is None
         return bool(self.clear_category) or explicit_null
 
+    @property
+    def clears_refund_link(self) -> bool:
+        explicit_null = (
+            "refund_of_transaction_id" in self.model_fields_set
+            and self.refund_of_transaction_id is None
+        )
+        return bool(self.clear_refund_link) or explicit_null
+
     @model_validator(mode="after")
     def _check_exclusive(self) -> TransactionUpdateRequest:
         chosen = sum([self.category_id is not None, self.clears_category, bool(self.recategorize)])
         if chosen > 1:
             raise ValueError("categoryId、清空分类、重新分类三者互斥，只能提供一个")
+        if self.refund_of_transaction_id is not None and self.clear_refund_link:
+            raise ValueError("refundOfTransactionId 与 clearRefundLink 互斥，只能提供一个")
         return self
 
 
@@ -193,6 +207,8 @@ class TransactionRead(ApiModel):
     # 前端 Transaction.status：classified / uncategorized / refund / duplicate
     status: Literal["classified", "uncategorized", "refund", "duplicate"]
     updated_at: datetime | None
+    # 编辑/详情时可附带的业务提示（如退款超过原单，G3/O4）
+    warnings: list[str] = Field(default_factory=list)
 
 
 class BatchRuleInput(ApiModel):
@@ -228,14 +244,6 @@ class BatchClassifyRead(ApiModel):
     rule_created: bool
     # 前端 BatchClassifyResult.rule：本次沉淀的规则（未建规则为 null）
     rule: RuleRead | None = None
-
-
-class BatchSoftDeleteRequest(ApiModel):
-    ids: list[int] = Field(min_length=1, max_length=500)
-
-
-class BatchSoftDeleteRead(ApiModel):
-    deleted: int
 
 
 class ScreenshotRowInput(ApiModel):
@@ -453,6 +461,13 @@ class StatsSummaryRead(ApiModel):
     # 前端 MonthSummary 字段
     uncategorized: int
     duplicate: int
+    # 实际账期起止日期（按当前账单起始日，O2）
+    period_start: date | None = None
+    period_end: date | None = None
+    # 退款超过原单、未计入消费抵扣的金额与原单数量（G3）
+    refund_excess_amount: int = 0
+    refund_excess_count: int = 0
+    warnings: list[str] = Field(default_factory=list)
 
 
 class MonthlyTrendPointRead(ApiModel):
@@ -759,7 +774,9 @@ def transaction_status(transaction: Transaction) -> str:
     return "classified"
 
 
-def transaction_to_read(transaction: Transaction, tz: tzinfo) -> TransactionRead:
+def transaction_to_read(
+    transaction: Transaction, tz: tzinfo, *, warnings: list[str] | None = None
+) -> TransactionRead:
     return TransactionRead(
         id=str(transaction.id or 0),
         source=transaction.source,
@@ -779,6 +796,7 @@ def transaction_to_read(transaction: Transaction, tz: tzinfo) -> TransactionRead
         deleted_at=transaction.deleted_at.astimezone(tz) if transaction.deleted_at else None,
         status=transaction_status(transaction),
         updated_at=transaction.updated_at.astimezone(tz) if transaction.updated_at else None,
+        warnings=list(warnings or ()),
     )
 
 
@@ -891,6 +909,11 @@ def stats_summary_to_read(data: StatsSummaryData) -> StatsSummaryRead:
         net_balance=data.net_balance_cents,
         uncategorized=data.uncategorized_count,
         duplicate=data.duplicate_count,
+        period_start=data.period_start,
+        period_end=data.period_end,
+        refund_excess_amount=data.refund_excess_cents,
+        refund_excess_count=data.refund_excess_count,
+        warnings=list(data.warnings),
     )
 
 
